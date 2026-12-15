@@ -78,7 +78,7 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(503, {"error": "本地服务繁忙，请稍后刷新"})
 
 
-def serve(app, port, open_browser, *, auto_start=False, ready=None, stop=None):
+def serve(app, port, open_browser, *, auto_start=False, ready=None, stop=None, updates=None):
     with LocalServer(("127.0.0.1", port), Handler) as server:
         server.address = f"127.0.0.1:{server.server_port}"
         server.url = "http://" + server.address
@@ -92,6 +92,8 @@ def serve(app, port, open_browser, *, auto_start=False, ready=None, stop=None):
                 ready(server.url)
             if open_browser:
                 webbrowser.open(server.url)
+            if updates:
+                updates.start()
             if auto_start:
                 try:
                     app.start()
@@ -107,7 +109,19 @@ def serve(app, port, open_browser, *, auto_start=False, ready=None, stop=None):
                     result.put((200, {}))
                     break
                 try:
-                    result.put((200, app.api(action, data)))
+                    if updates and action == "update":
+                        response = updates.action(data)
+                    elif updates and action == "update-ready":
+                        from .update_install import acknowledge
+                        acknowledge()
+                        response = {}
+                    else:
+                        response = app.api(action, data)
+                        if updates and action == "status":
+                            response["update"] = updates.status()
+                    result.put((200, response))
+                    if updates and action == "update" and response["phase"] == "installing":
+                        break
                 except Exception as exc:
                     result.put((400, {"error": str(exc) or "操作失败，请检查输入"}))
         except KeyboardInterrupt:

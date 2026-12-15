@@ -41,6 +41,16 @@ class ValidateTest(unittest.TestCase):
         self.assertEqual(report.warnings, [])
         self.assertEqual(report.lines(), [])
 
+    def test_point_direction_is_optional_and_must_be_a_known_stat(self) -> None:
+        victim = team()
+        for direction in ("", None, "attack", "defense", "strategy", "speed"):
+            victim["slots"][1]["pointStat"] = direction
+            self.assertTrue(self.check(victim).ok, direction)
+        victim["slots"][1]["pointStat"] = "unknown"
+        report = self.check(victim)
+        self.assertFalse(report.ok)
+        self.assertIn("中军 加点方向无效", self.texts(report))
+
     def test_missing_hero_is_an_error(self) -> None:
         victim = team()
         victim["slots"][0]["heroId"] = "h9999"

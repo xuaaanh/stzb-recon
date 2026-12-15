@@ -87,6 +87,28 @@ class SimTest(unittest.TestCase):
         for key in ("win", "loss", "draw", "winRate", "avgRounds"):
             self.assertEqual(first[0][key], second[0][key], key)
 
+    def test_partial_points_reach_both_sides_without_changing_saved_team(self) -> None:
+        t = make_team()
+        t["slots"][2].update(level=50, add={"speed": 5})
+        with store.Store(self.db) as db:
+            row, = sim.prepare_batch([t], (t, "镜像", []), self.options(), self.tables, db, {})
+        for side in ("mine", "enemy"):
+            self.assertEqual(row["payload"][side]["slots"][2]["add"], {"speed": 5, "strategy": 45})
+        self.assertEqual(t["slots"][2]["add"], {"speed": 5})
+
+    def test_saved_direction_stays_local_to_team_in_mirror_match(self) -> None:
+        mine = make_team()
+        mine["slots"][2].update(level=50, add={"speed": 5})
+        enemy = copy.deepcopy(mine)
+        mine["slots"][2]["pointStat"] = "defense"
+        teams.save(mine, self.folder)
+        loaded = teams.load(mine["name"], self.folder)
+        with store.Store(self.db) as db:
+            row, = sim.prepare_batch([loaded], (enemy, "镜像", []), self.options(), self.tables, db, {})
+            self.assertEqual(db.point_fixes(), {})
+        self.assertEqual(row["payload"]["mine"]["slots"][2]["add"], {"speed": 5, "defense": 45})
+        self.assertEqual(row["payload"]["enemy"]["slots"][2]["add"], {"speed": 5, "strategy": 45})
+
     def test_mirror_match_is_about_fifty_percent(self) -> None:
         result = self.results(enemy_json=str(self.enemy_path), runs=200)[0]
         self.assertNotIn("error", result, result)

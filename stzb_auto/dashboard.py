@@ -155,6 +155,8 @@ class Dashboard:
         self.stats_at = float("-inf")
         self.last_read = 0
         self.problem = ""
+        self.capture_missing = []
+        self.simulation_only = not replay and db.setting("simulation_only") == "1"
         self.pool = ThreadPoolExecutor(max_workers=2)
         self.auto_engine = bridge.Bridge(timeout=45)
         self.progress = queue.SimpleQueue()
@@ -176,12 +178,26 @@ class Dashboard:
         self.auto = None
         self.cache = {}
         self.replay = replay
+        self.levels = {}
+        self.level_errors = []
         if replay:
             self.db.ingest(replay, self.tables)
             self.library.refresh()
             for click in watcher.replay(replay, db=db, tracker=self.track):
                 self.present(click)
                 self.history.append((self.tile, self.groups, self.stale, click))
+        self.sync_levels()
+
+    def sync_levels(self):
+        # 离线重放的样本不能改写实战队伍。
+        if self.replay:
+            return
+        self.levels = self.db.latest_levels(self.player, self.tables)
+        updated, self.level_errors = teams.sync_levels(self.levels)
+        if updated:
+            self.mine = teams.load_all()
+            self.book.configured = self.mine
+            self.reset_suggestions()
 
     def present(self, click, *, preview=False):
         if not preview:
@@ -334,21 +350,30 @@ class Dashboard:
                     row["monte"] = result
                     self.revision += 1
 
-    def start(self):
+    def start(self, *, manual=False):
         if self.replay:
             raise ValueError("重放窗口不能启动实时监听")
-        if self.capture:
+        if self.capture or (self.simulation_only and not manual):
+            return
+        self.capture_missing = listen.missing_components()
+        if self.capture_missing:
+            self.problem = ""
             return
         frames = listen.Frames(paths.PROBE_DIR)
         frames.listeners.append(lambda *item: self.events.put(item))
-        cap = Capture(frames.feed)
+        cap = None
         try:
+            cap = Capture(frames.feed)
             cap.start()
         except Exception:
-            cap.close()
+            if cap:
+                cap.close()
             frames.close()
             raise
         self.capture, self.frames, self.problem = cap, frames, ""
+        if self.simulation_only:
+            self.db.set_setting("simulation_only", "0")
+            self.simulation_only = False
         self.last_read = float("-inf")
         self.track = watcher.Watcher(live_map=True)
         self.track.load_players(paths.PROBE_DIR)
@@ -403,6 +428,7 @@ class Dashboard:
             self.report_unions = None
             self.matchups = None
             self.library.refresh()
+            self.sync_levels()
             self.describe(refresh_all=True)
         self.stats_at = float("-inf")
         self.last_read = time.monotonic()
@@ -442,6 +468,37 @@ class Dashboard:
         if not enemy:
             raise ValueError("战报中没有对应阵容")
         return enemy
+
+    def my_lineups(self):
+        """战报库每组取最近一战。按战报原站位建草稿，不能用排序后的 lineup_key 排将。"""
+        if not self.player:
+            return []
+        drafts = []
+        saved = {t["name"].casefold() for t in self.book.configured}
+        for row in self.db.team_rows(self.player):
+            battle, side = row["battle_id"], row["side"]
+            report = self.db.report(battle)
+            if not report or report.get(f"{side}_name") != self.player:
+                continue
+            heroes = report["sides"].get(side) or []
+            if not self.tables.playable(heroes):
+                continue
+            base = "·".join(h["name"] for h in heroes)
+            name, number = base, 2
+            while name.casefold() in saved:
+                name = f"{base}（{number}）"
+                number += 1
+            team, notes = self.book.archive(heroes, name, self.player)
+            teams.apply_levels(team, self.levels)
+            for slot in team["slots"]:
+                slot.pop("troops", None)
+            role = "攻方" if side == "attack" else "守方"
+            team["source"] = {"battle": battle, "side": side, "player": self.player,
+                              "note": f"来自 {self.player} 的战报 {battle}（{role}）"}
+            drafts.append({"team": team, "times": row["times"], "lastAt": row["last_at"],
+                           "saved": [t["name"] for t in self.book.matching_teams(team["slots"])],
+                           "notes": notes + validate.validate_team(team, self.tables).lines()})
+        return drafts
 
     def measure(self, data):
         if self.future:
@@ -533,7 +590,7 @@ class Dashboard:
             if now - self.stats_at >= 1:
                 self.stats = self.db.stats()
                 self.stats_at = now
-            return {"player": self.player, "autoRuns": self.auto_runs, "active": bool(self.capture), "error": self.problem, "tile": self.tile,
+            return {"player": self.player, "levelErrors": self.level_errors, "autoRuns": self.auto_runs, "active": bool(self.capture), "error": self.problem, "tile": self.tile,
                     "revision": self.revision, "traitRevision": self.trait_revision,
                     "tiles": ([b.tile for b in reversed(self.blocks.values())]
                               if data.get("revision") != self.revision else None),
@@ -546,14 +603,20 @@ class Dashboard:
             return team
         if action == "catalog":
             t = self.tables
-            return {"search": {x["name"]: search_key(x["name"]) for x in (*t.heroes, *t.skills)},
+            return {"captureMissing": self.capture_missing, "simulationOnly": self.simulation_only,
+                    "search": {x["name"]: search_key(x["name"]) for x in (*t.heroes, *t.skills)},
                     "heroes": t.heroes, "skills": t.skills, "troops": t.troops, "traits": t.troop_traits,
                     "treasures": t.treasures, "affixes": {
                         name: dict(d, grades=affixes.STEPS.get((d["min"], d["max"]), ()))
                         for name, d in t.affixes.items()},
                     "history": [f"{x['time']} · ({x['x']},{x['y']})" for x, *_ in self.history]}
+        if action == "my-lineups":
+            return {"player": self.player, "lineups": self.my_lineups()}
         if action == "lists":
-            return {"teams": [{k: v for k, v in team.items() if not k.startswith("_")}
+            cache = self.db.point_fixes()
+            return {"player": self.player, "levels": self.levels,
+                    "pointStats": {h["id"]: points.automatic_stat(h, cache)[0] for h in self.tables.heroes},
+                    "teams": [{k: v for k, v in team.items() if not k.startswith("_")}
                               for team in teams.load_all()], "reports": self.db.team_rows()}
         if action == "read":
             return self.ingest()
@@ -573,7 +636,11 @@ class Dashboard:
         if action == "check-team":
             return {"warnings": check_team(data["team"], self.tables)}
         if action == "save":
+            # 编辑期间也可能收到新战报，保存时以服务端最近等级为准。
+            synced = teams.apply_levels(data["team"], self.levels)
             result = save_team(data["team"], data.get("original"), self.tables)
+            if synced:
+                result["warnings"].append("已按本人最新战报同步武将等级")
             self.mine = teams.load_all()
             self.book.configured = self.mine
             self.trait_revision += 1
@@ -586,6 +653,7 @@ class Dashboard:
                 raise ValueError("请填写游戏中的角色名")
             self.db.set_setting("personal_player", name)
             self.player = self.book.player = name
+            self.sync_levels()
             self.trait_revision += 1
             self.matchups = None
             self.describe(refresh_all=True)
@@ -597,7 +665,15 @@ class Dashboard:
             self.tile, self.groups, self.stale, self.click = self.history[int(data["index"])]
             self.describe()
         elif action == "start":
-            self.start()
+            self.start(manual=True)
+            return {"captureMissing": self.capture_missing}
+        elif action == "skip-setup":
+            if self.capture or self.replay:
+                raise ValueError("当前无需跳过安装，请刷新页面。")
+            self.db.set_setting("simulation_only", "1")
+            self.simulation_only = True
+            self.capture_missing = []
+            self.problem = ""
         elif action == "stop":
             self.stop()
         elif action == "measure":

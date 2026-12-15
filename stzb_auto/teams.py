@@ -31,6 +31,7 @@ from __future__ import annotations
 import copy
 import json
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from . import paths, points, profiles, protocol
 from .vendor import gamedata
@@ -98,6 +99,48 @@ def save(team: dict, folder: Path | str | None = None) -> Path:
     path = root / f"{name}.json"
     path.write_text(json.dumps(team, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return path
+
+
+def apply_levels(team, levels):
+    """只同步武将等级，手填的自由点数不随等级重新分配。"""
+    if not isinstance(team, dict) or not isinstance(team.get("slots"), list):
+        return False
+    changed = False
+    for slot in team["slots"]:
+        if not isinstance(slot, dict) or not isinstance(slot.get("heroId"), str):
+            continue
+        level = levels.get(slot.get("heroId"))
+        if level is not None and slot.get("level") != level:
+            slot["level"] = level
+            changed = True
+    return changed
+
+
+def sync_levels(levels):
+    """按原文件路径原子替换。直接读原 JSON，避免把读取时换算的宝物等字段写回。"""
+    updated, failed = [], []
+    if not levels:
+        return updated, failed
+    for path in files():
+        if path.is_symlink():
+            continue
+        try:
+            team = json.loads(path.read_text(encoding="utf-8"))
+            if not apply_levels(team, levels):
+                continue
+            f = NamedTemporaryFile("w", dir=path.parent, encoding="utf-8", delete=False)
+            tmp = Path(f.name)
+            try:
+                with f:
+                    json.dump(team, f, ensure_ascii=False, indent=2)
+                    f.write("\n")
+                tmp.replace(path)
+            finally:
+                tmp.unlink(missing_ok=True)
+            updated.append(path.stem)
+        except (OSError, ValueError):
+            failed.append(path.name)
+    return updated, failed
 
 
 def describe(team: dict, tables: profiles.Tables | None = None) -> str:

@@ -391,6 +391,33 @@ class Store:
         sql += " ORDER BY last_at DESC, player, lineup_key"
         return [dict(row) for row in self.db.execute(sql, args)]
 
+    def latest_levels(self, player, tables):
+        """按战报时间逐将找最近的有效等级。残队也可提供等级，同名卡按引擎 ID 区分。"""
+        if not player:
+            return {}
+        rows = self.db.execute(
+            "SELECT heroes_json FROM lineup_obs WHERE player=? "
+            "ORDER BY at DESC, battle_id DESC, side", (player,))
+        levels, resolved = {}, {}
+        for row in rows:
+            try:
+                heroes = json.loads(row["heroes_json"] or "[]")
+            except ValueError:
+                continue
+            if not isinstance(heroes, list):
+                continue
+            for hero in heroes:
+                if not isinstance(hero, dict):
+                    continue
+                card, level = hero.get("hero_id"), hero.get("level")
+                if type(card) is not int or type(level) is not int or not 1 <= level <= 50:
+                    continue
+                if card not in resolved:
+                    resolved[card] = tables.resolve_hero(card)["engine"]
+                if resolved[card]:
+                    levels.setdefault(resolved[card], level)
+        return levels
+
     # ---- 问库 ----------------------------------------------------------
 
     def _read_heroes(self, raw):

@@ -396,7 +396,7 @@ def report_lines(results: list[dict], seed: int, jobs: int = 1) -> list[str]:
         lines.append(f"  并行 {jobs} 个桥进程")
     lines.append(f"  场次 {first.get('runs')} · 种子 {seed}"
                  " · 兵力 full=满编（引擎公式）/ actual=战报实际 / 数字=按满编比例摊"
-                 " · 加点 指定>缓存>引擎预设/最高成长（假设），用 point 命令改"
+                 " · 保留手填加点，余点优先按队伍指定方向，未指定时依次按武将缓存、引擎预设、最高成长分配"
                  " · 引擎口径，仅供参考")
     return lines
 

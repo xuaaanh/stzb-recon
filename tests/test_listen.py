@@ -2,9 +2,34 @@
 import os
 import socket
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from stzb_auto import listen
+
+
+class ComponentTest(unittest.TestCase):
+    def test_windows_checks_tools_and_driver_separately_on_each_retry(self):
+        with patch.object(listen.os, "name", "nt"), patch.object(
+                listen.capture, "find_dumpcap", side_effect=[(None, []), ("dumpcap.exe", []),
+                                                            (None, []), ("dumpcap.exe", [])]), patch.object(
+                listen, "npcap_installed", side_effect=[False, False, True, True]):
+            self.assertEqual(listen.missing_components(), ["Wireshark（dumpcap）", "Npcap"])
+            self.assertEqual(listen.missing_components(), ["Npcap"])
+            self.assertEqual(listen.missing_components(), ["Wireshark（dumpcap）"])
+            self.assertEqual(listen.missing_components(), [])
+
+    def test_npcap_needs_driver_and_runtime(self):
+        registry = MagicMock()
+        with patch.dict("sys.modules", winreg=registry), patch.dict(os.environ, SystemRoot="Windows"), \
+                patch.object(listen.Path, "is_file") as exists:
+            registry.OpenKey.side_effect = FileNotFoundError
+            self.assertFalse(listen.npcap_installed())
+            exists.assert_not_called()
+            registry.OpenKey.side_effect = None
+            exists.side_effect = [False, False, True, False, True]
+            self.assertFalse(listen.npcap_installed())
+            self.assertTrue(listen.npcap_installed())
+            self.assertTrue(listen.npcap_installed())
 
 
 class GameInterfaceTest(unittest.TestCase):

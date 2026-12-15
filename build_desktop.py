@@ -35,7 +35,7 @@ def version_info():
 
 def runtime_licenses():
     yield Path(sys.base_prefix) / "LICENSE.txt", "licenses/python"
-    for package in ("pywebview", "pypinyin", "pythonnet", "clr_loader", "bottle", "cffi",
+    for package in ("pywebview", "pypinyin", "certifi", "pythonnet", "clr_loader", "bottle", "cffi",
                     "pycparser", "typing_extensions", "pyinstaller"):
         dist = distribution(package)
         for item in dist.files or []:
@@ -70,7 +70,7 @@ def bundle_bridge(node):
     return target
 
 
-def build():
+def build(output=ROOT):
     BUILD.mkdir(exist_ok=True)
     node = paths.find_node()
     if not node:
@@ -80,7 +80,7 @@ def build():
     os.environ["PYINSTALLER_CONFIG_DIR"] = str(BUILD / "cache")
     subprocess.run([
         sys.executable, "-m", "PyInstaller", "--noconfirm", "--onefile", "--windowed",
-        "--name", "率土助手", "--icon", str(ROOT / "desktop.ico"), "--distpath", str(ROOT),
+        "--name", "率土助手", "--icon", str(ROOT / "desktop.ico"), "--distpath", str(output),
         "--version-file", str(version_info()), "--add-data", f"{ROOT / 'licenses'};licenses",
         *licenses,
         "--workpath", str(BUILD / "work"), "--specpath", str(BUILD),

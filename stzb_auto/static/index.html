@@ -4,6 +4,7 @@
 <body><header><div class="wrap bar"><div class="brand"><i>率</i>率土 <span>战场手册</span></div>
 <nav><button data-page="field" class="active">战场</button><button data-page="sim">模拟</button><button data-page="teams">我的队伍</button><button data-page="library">战报库</button><button data-page="review">回测</button></nav>
 <div class="right tools"><span id="lamp">连接中</span>
+<button id="updates" title="检查更新与设置" hidden>更新</button>
 <button id="theme" aria-label="切换到浅色模式">
 <svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>
 <svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 13A9 9 0 1111 3a8 8 0 0010 10Z"/></svg><span>浅色</span></button><button id="exit" title="停止监听并退出本机服务">退出</button></div></div></header>
@@ -29,7 +30,8 @@
 <div class="bar inputs"><label>攻守方式<select id="direction"><option value="swap">轮换攻守 · 平局比剩余兵力比例</option><option value="attack">我方进攻 · 保留平局</option><option value="defend">我方防守 · 保留平局</option></select></label>
 <span class="right" id="enemyActions" hidden><small id="enemyChanged"></small><button id="resetEnemy" hidden>还原</button><button id="editEnemy">调整对手</button></span></div>
 <div id="preview"></div></div></section>
-<section id="teams" hidden><div class="bar lead"><div><small>本地保存 · 与终端共用</small><h1>我的队伍</h1></div><button class="right primary" id="new">＋ 新建队伍</button></div><div id="roster"></div></section>
+<section id="teams" hidden><div class="bar lead"><div><small id="teamHint">本地保存 · 与终端共用</small><h1>我的队伍</h1></div>
+<div class="right"><button id="teamPlayer">设置我的角色</button><button class="primary" id="new">＋ 新建队伍</button></div></div><div id="roster"></div></section>
 <section id="library" hidden><div class="bar lead"><div><small id="summary"></small><h1>战报阵容</h1></div><input type="search" class="right" aria-label="搜索战报" id="search" placeholder="搜索玩家、武将、战报号"></div>
 <div class="card scroll"><table><thead><tr><th>玩家</th><th>三将组合</th><th>记录次数</th><th>最近战报</th><th>操作</th></tr></thead><tbody id="libraryRows"></tbody></table></div></section>
 <section id="review" hidden><div class="bar lead"><div><small>历史快照 · 按净战损统计</small><h1>个人战报回测</h1></div><select class="right" id="snapshots" aria-label="选择回测记录"></select></div><div id="audit"></div></section>
@@ -37,6 +39,35 @@
 <div id="choices"></div><div id="adjusted"></div><div class="bar inputs"><label>每组场次<input id="runs" type="number" min="1" max="2000" value="300"></label><div id="gearMode"></div>
 <small class="grow" id="rule"></small><button class="primary" id="measure">测算驻守栈</button></div></div><div id="result"></div></section>
 <footer><span id="counts"></span><span>仅本机 · 引擎模拟结果供参考</span></footer></main>
+<dialog id="updateDialog" aria-labelledby="updateTitle">
+<div class="bar"><h2 id="updateTitle">软件更新</h2><button class="link right" id="checkUpdate">检查更新</button></div>
+<p id="updateVersion"></p>
+<div id="updateNotes" hidden></div>
+<progress id="updateProgress" aria-label="下载进度" hidden></progress>
+<p id="updateStatus" role="status"></p>
+<div class="updateSettings">
+<label><input type="checkbox" id="autoCheck">启动时检查更新</label>
+<label><input type="checkbox" id="autoDownload">发现新版时自动下载</label>
+<p>仅向 GitHub 查询版本和下载文件。重启安装前会请你确认。</p>
+</div>
+<div class="bar"><button class="link" id="skipUpdate" hidden>跳过此版本</button>
+<button id="laterUpdate" class="right">关闭</button><button class="primary" id="applyUpdate" hidden>下载更新</button></div>
+</dialog>
+<dialog id="setup" aria-labelledby="setupTitle" aria-describedby="setupMissing setupTip">
+<h2 id="setupTitle">安装实时监听组件</h2>
+<p id="setupMissing" role="status"></p>
+<ol>
+<li>打开 Wireshark 官网，下载稳定版 <b>Windows x64 Installer</b>。</li>
+<li>运行安装程序。到 <b>Npcap</b> 这一步时，<strong>务必勾选 Install Npcap</strong>，并完成两个安装向导。若提示已安装，可沿用现有版本。</li>
+<li>装好后回到这里点「重新检测」，通过后自动开始监听。若安装程序要求重启，请先重启电脑。</li>
+</ol>
+<p id="setupTip">跳过后，下次启动会直接进入模拟页。在「战场」点「开始监听」会重新检测，仍缺组件时会再次显示本引导。</p>
+<p id="setupFeedback" role="status"></p>
+<div class="bar"><a href="https://www.wireshark.org/download.html" target="_blank" rel="noopener noreferrer">下载安装</a>
+<button id="recheck">重新检测</button><button class="link right" id="skipSetup">跳过，仅使用模拟</button></div>
+</dialog>
+<dialog id="lineups" aria-labelledby="lineupTitle"><div class="bar"><h2 id="lineupTitle">新建队伍</h2><button class="right" id="blankTeam">手动新建</button><button id="cancelLineups">关闭</button></div>
+<p id="lineupHint"></p><div id="lineupRows"></div></dialog>
 <dialog id="edit"><form id="editor"><div class="bar"><h2 id="editTitle">编辑队伍</h2><button type="button" class="right" id="cancel">关闭</button></div>
 <div class="bar inputs"><label class="grow">队名<input id="teamName" required maxlength="64"></label><label>士气<input type="number" min="0" id="morale" required></label><label>导入队伍 JSON<input type="file" id="upload" accept=".json"></label></div>
 <div id="fields"></div><div id="editNote"></div><div class="bar"><small id="editorHint"></small><button class="right primary" id="save">保存队伍</button></div></form></dialog>

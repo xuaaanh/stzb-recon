@@ -254,8 +254,12 @@ class FieldTest(unittest.TestCase):
             self.assertTrue(defending)
             self.assertEqual(opts.runs, 5)
             payload = batches[0][2][0]["payload"]
-            self.assertEqual(payload["mine"]["slots"][0],mine["slots"][0])
-            self.assertEqual(payload["enemy"]["slots"][0],foe["slots"][0])
+            self.assertEqual(payload["mine"]["slots"][0],
+                             dict(mine["slots"][0], add={"attack": 5, "strategy": 85}))
+            self.assertEqual(payload["enemy"]["slots"][0],
+                             dict(foe["slots"][0], add={"defense": 3, "strategy": 87}))
+            self.assertEqual(mine["slots"][0]["add"], {"attack": 5})
+            self.assertEqual(foe["slots"][0]["add"], {"defense": 3})
             self.app.measure(dict(data, overrides={}, team=raw, editedEnemy=False, direction="swap"))
             self.assertIsNone(submit.call_args.args[-1])
             plain = submit.call_args.args[1][0][2][0]["payload"]
@@ -275,10 +279,61 @@ class FieldTest(unittest.TestCase):
         self.assertEqual(self.db.point_fixes(),before)
         self.assertEqual(self.app.api("report", request)["team"],raw)
 
+    def test_setup_recheck_does_not_start_capture_until_ready(self):
+        with patch.object(paths, "PROBE_DIR", self.path), patch.object(dashboard, "Capture") as cap, \
+                patch.object(listen, "missing_components", side_effect=[["Wireshark", "Npcap"], ["Npcap"], []]):
+            self.app.start()
+            self.assertEqual(self.app.api("catalog", {})["captureMissing"], ["Wireshark", "Npcap"])
+            self.assertFalse(self.app.api("status", {})["active"])
+            self.assertEqual(self.app.api("start", {})["captureMissing"], ["Npcap"])
+            cap.assert_not_called()
+            self.assertEqual(self.app.api("start", {})["captureMissing"], [])
+            cap.return_value.start.assert_called_once()
+            self.assertTrue(self.app.api("status", {})["active"])
+            self.app.stop()
+
+    def test_manual_start_after_each_skip_rechecks_and_reports_current_missing_components(self):
+        missing = [["Wireshark（dumpcap）", "Npcap"], ["Npcap"], ["Npcap"]]
+        with patch.object(listen, "missing_components", side_effect=missing) as check, \
+                patch.object(dashboard, "Capture") as cap:
+            self.app.start()
+            for expected in missing[1:]:
+                self.app.api("skip-setup", {})
+                self.assertEqual(self.app.api("start", {})["captureMissing"], expected)
+                self.assertFalse(self.app.api("status", {})["active"])
+                self.assertEqual(self.db.setting("simulation_only"), "1")
+            self.assertEqual(check.call_count, 3)
+            cap.assert_not_called()
+
+    def test_skip_setup_is_remembered_until_manual_start_succeeds(self):
+        with patch.object(paths, "PROBE_DIR", self.path), patch.object(dashboard, "Capture") as cap, \
+                patch.object(listen, "missing_components", return_value=["Npcap"]) as check:
+            self.app.start()
+            self.app.api("skip-setup", {})
+            self.assertEqual(self.app.api("catalog", {})["captureMissing"], [])
+            again = dashboard.Dashboard(self.db, self.tables)
+            try:
+                again.start()
+                check.assert_called_once()
+                self.assertTrue(again.api("catalog", {})["simulationOnly"])
+                self.assertEqual(again.api("start", {})["captureMissing"], ["Npcap"])
+                cap.assert_not_called()
+                check.return_value = []
+                cap.return_value.start.side_effect = RuntimeError("网卡不可用")
+                with self.assertRaisesRegex(RuntimeError, "网卡不可用"):
+                    again.api("start", {})
+                self.assertEqual(self.db.setting("simulation_only"), "1")
+                cap.return_value.start.side_effect = None
+                again.api("start", {})
+                self.assertFalse(again.simulation_only)
+                self.assertEqual(self.db.setting("simulation_only"), "0")
+            finally:
+                again.close()
+
     def test_auto_sync_both_lists_and_repeat(self):
         from unittest.mock import Mock
         base = reports.read(support.PROBE)[6274068]
-        with patch.object(paths, "PROBE_DIR", self.path), patch.object(
+        with patch.object(listen, "missing_components", return_value=[]), patch.object(paths, "PROBE_DIR", self.path), patch.object(
                 dashboard, "Capture", return_value=Mock()), patch.object(listen, "interface"):
             self.app.start()
             try:

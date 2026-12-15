@@ -54,7 +54,7 @@ class BasisTest(unittest.TestCase):
     def test_add_summary(self) -> None:
         self.assertEqual(points.add_summary({"strategy": 90}), ("strategy", 90, "谋略"))
         self.assertEqual(points.add_summary({"attack": 40, "speed": 10}), (None, 50, "自定义"))
-        self.assertEqual(points.add_summary({"attack": 0}), (None, 0, "未加点"))
+        self.assertEqual(points.add_summary({"attack": 0}), (None, 0, "自动加点"))
 
 
 class ApplyTest(unittest.TestCase):
@@ -63,16 +63,97 @@ class ApplyTest(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.tables = support.tables()
 
-    def test_json_add_wins_and_is_not_overwritten(self) -> None:
-        ready, infos = points.apply_team(team(slot0={"attack": 40}), self.tables, {})
-        self.assertEqual(ready["slots"][0]["add"], {"attack": 40})
+    def test_full_manual_add_is_not_overwritten(self) -> None:
+        ready, infos = points.apply_team(team(slot0={"attack": 90}), self.tables, {"h24": "speed"})
+        self.assertEqual(ready["slots"][0]["add"], {"attack": 90})
         self.assertEqual(infos[0]["source"], "指定")
-        self.assertEqual((infos[0]["stat"], infos[0]["points"]), ("attack", 40))
+        self.assertEqual((infos[0]["stat"], infos[0]["points"]), ("attack", 90))
+
+    def test_cao_cao_keeps_manual_speed_and_recomputes_remainder(self) -> None:
+        t = team(slot2={"attack": 0, "defense": 0, "strategy": 0, "speed": 5})
+        t["slots"][2]["level"] = 50
+        ready, infos = points.apply_team(t, self.tables, {})
+        self.assertEqual(ready["slots"][2]["add"],
+                         {"attack": 0, "defense": 0, "strategy": 45, "speed": 5})
+        self.assertEqual(infos[2]["points"], 50)
+        self.assertIn("手填速度5点，自动补谋略45点", points.line("我方", infos))
+        self.assertEqual(t["slots"][2]["add"]["strategy"], 0)
+        t["slots"][2]["redness"] = 1
+        again, _ = points.apply_team(t, self.tables, {})
+        self.assertEqual(again["slots"][2]["add"]["strategy"], 55)
+
+    def test_slot_direction_works_for_blank_zero_and_partial_without_writing_cache(self) -> None:
+        t = team(slot1={"speed": 0}, slot2={"speed": 5})
+        for slot, stat in zip(t["slots"], ("attack", "speed", "defense")):
+            slot.update(level=50, redness=0, pointStat=stat)
+        cache = {"h23": "attack"}
+        ready, infos = points.apply_team(t, self.tables, cache, interactive=True, ask=self.fail, save=self.fail)
+        self.assertEqual([s["add"] for s in ready["slots"]],
+                         [{"attack": 50}, {"speed": 50}, {"speed": 5, "defense": 45}])
+        self.assertEqual([i["source"] for i in infos], ["队伍指定"] * 3)
+        self.assertIn("手填速度5点，自动补防御45点(队伍指定)", points.line("我方", infos))
+        self.assertEqual(t["slots"][2]["add"], {"speed": 5})
+        self.assertEqual(cache, {"h23": "attack"})
+        del t["slots"][2]["pointStat"]
+        again, _ = points.apply_team(t, self.tables, cache)
+        self.assertEqual(again["slots"][2]["add"], {"speed": 5, "attack": 45})
+
+    def test_direction_only_uses_remaining_points_as_budget_changes(self) -> None:
+        t = team(slot2={"speed": 5, "defense": 35})
+        slot = t["slots"][2]
+        slot["pointStat"] = "defense"
+        ready, _ = points.apply_team(t, self.tables, {})
+        self.assertEqual(ready["slots"][2]["add"], slot["add"])
+        slot["level"] = 50
+        ready, _ = points.apply_team(t, self.tables, {})
+        self.assertEqual(ready["slots"][2]["add"], {"speed": 5, "defense": 45})
+
+    def test_partial_add_stacks_on_same_stat_and_does_not_ask(self) -> None:
+        t = team(slot0={"strategy": 10, "speed": 5}, slot1={"attack": 40}, slot2={"strategy": 5})
+        ready, infos = points.apply_team(t, self.tables, {}, interactive=True, ask=self.fail)
+        self.assertEqual(ready["slots"][0]["add"], {"strategy": 85, "speed": 5})
+        self.assertEqual(infos[0]["basis"], "最高成长")
+        self.assertEqual(ready["slots"][2]["add"], {"strategy": 40})
+        self.assertEqual(infos[2]["autoPoints"], 35)
 
     def test_cache_used_before_default(self) -> None:
         ready, infos = points.apply_team(team(), self.tables, {"h24": "speed"})
         self.assertEqual(ready["slots"][0]["add"], {"speed": 90})
         self.assertEqual((infos[0]["source"], infos[0]["stat"]), ("缓存", "speed"))
+
+    def test_partial_zero_and_automatic_are_independent(self) -> None:
+        t = team(slot0={"speed": 5}, slot1={"attack": 0})
+        for slot in t["slots"]:
+            slot.update(level=50, redness=0)
+        cache = {"h24": "strategy", "h807": "defense", "h23": "attack"}
+        ready, infos = points.apply_team(t, self.tables, cache)
+        self.assertEqual([s["add"] for s in ready["slots"]],
+                         [{"speed": 5, "strategy": 45}, {"defense": 50}, {"attack": 50}])
+        self.assertEqual([i["points"] for i in infos], [50, 50, 50])
+        self.assertEqual((infos[0]["source"], infos[0]["autoStat"]), ("缓存", "strategy"))
+        self.assertEqual(cache["h24"], "strategy")
+
+    def test_legacy_zero_add_uses_same_defaults_as_blank(self) -> None:
+        zeros = dict.fromkeys(points.STATS, 0)
+        t = team(slot0={"attack": 0}, slot1={}, slot2=zeros)
+        t["slots"][2]["level"] = 50
+        ready, infos = points.apply_team(t, self.tables, {}, interactive=True, ask=self.fail)
+        blank = team()
+        blank["slots"][2]["level"] = 50
+        self.assertEqual((ready, infos), points.apply_team(blank, self.tables, {}))
+        self.assertEqual(ready["slots"][2]["add"], {"strategy": 50})
+        self.assertEqual(t["slots"][2]["add"], dict.fromkeys(points.STATS, 0))
+
+    def test_cli_zero_uses_automatic_direction_without_writing_cache(self) -> None:
+        def auto(prompt):
+            self.assertIn("0自动加满", prompt)
+            return "0"
+
+        self.assertIsNone(points.ask_slot_add(auto, self.fail, self.tables.hero("h23"), 50, 0))
+        cache = {}
+        ready, infos = points.apply_team(team(), self.tables, cache, interactive=True, ask=auto, save=self.fail)
+        self.assertEqual((ready, infos), points.apply_team(team(), self.tables, {}))
+        self.assertEqual(cache, {})
 
     def test_non_interactive_uses_default_and_marks_assumed(self) -> None:
         ready, infos = points.apply_team(team(), self.tables, {})
@@ -121,7 +202,7 @@ class ApplyTest(unittest.TestCase):
         self.assertIn("荀彧→谋略·最高成长(假设)", text)
         self.assertIn("曹操→谋略·引擎预设(假设)", text)
 
-        _ready, specified = points.apply_team(team(slot0={"attack": 40}, slot1={"attack": 40},
+        _ready, specified = points.apply_team(team(slot0={"attack": 90}, slot1={"attack": 40},
                                                    slot2={"attack": 40}), self.tables, {})
         self.assertIsNone(points.line("对手", specified))
 

@@ -7,11 +7,39 @@ import subprocess
 import threading
 import time
 from contextlib import contextmanager
+from pathlib import Path
 
 from .vendor import capture, probe
 
 # 只保留点地请求、地块响应、部队列表/详情与两类战报，避免留存登录或聊天。
 SERVER_MESSAGES = {0x15, 0x13A2, 0x13A4, 0x3C, 0xA, 0x5C}
+
+
+def npcap_installed():
+    """检查 Windows 驱动注册和运行库，不启动服务或访问网卡。"""
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Services\npcap"):
+            pass
+    except FileNotFoundError:
+        return False
+    except PermissionError:
+        pass  # 当前账户无法读服务键时，继续检查运行库。
+    system = Path(os.environ["SystemRoot"]) / "System32"
+    return (system / "Npcap" / "wpcap.dll").is_file() or (system / "wpcap.dll").is_file()
+
+
+def missing_components():
+    """仅 Windows 使用 Wireshark 安装向导，每次重试都重新查找安装位置。"""
+    if os.name != "nt":
+        return []
+    missing = []
+    if not capture.find_dumpcap()[0]:
+        missing.append("Wireshark（dumpcap）")
+    if not npcap_installed():
+        missing.append("Npcap")
+    return missing
 
 
 class Frames(probe.Frames):

@@ -82,14 +82,18 @@ class TraitBook:
         self.db.set_setting(SETTING, json.dumps(presets, ensure_ascii=False))
         self.presets = presets
 
+    def matching_teams(self, slots):
+        """本人战报仅匹配同将、同位、同兵种的完整队伍。"""
+        if len(slots) != 3:
+            return []
+        key = _identity(slots)
+        return [t for t in self.configured if _identity(t.get("slots", [])) == key]
+
     def apply(self, team, owner):
         """只写新构造的模拟副本。本人按整队同将同位同兵种匹配，其他玩家按引擎武将 ID。"""
         slots = team["slots"]
         mine = bool(self.player) and owner == self.player
-        matches = []
-        if mine and len(slots) == 3:
-            matches = [t["slots"] for t in self.configured
-                       if _identity(t.get("slots", [])) == _identity(slots)]
+        matches = [t["slots"] for t in self.matching_teams(slots)] if mine else []
         for i, slot in enumerate(slots):
             hero = slot.get("heroId")
             pool = self.tables.troop_traits.get(slot.get("secondaryTroop"))

@@ -1,9 +1,10 @@
 """加点（自由属性）：默认方向、按武将缓存、模拟时询问、把点数落到队伍上。
 
-口径（用户 2026-11-30，PLAN §4.5 的「加点」一行）：
+口径（2026-12-16 修订，PLAN §4.5 的「加点」一行）：
 
   · 我方队伍：`slot.add` 自定义（JSON 四值；向导问「全投哪一项」，按当时等级/红度写满预算）。
-  · 对手：没有 `add` 时按**武将**查缓存（`point_fix` 表）；没缓存就取默认方向 ——
+  · 双方按武将先保留手填点数，模拟时补齐余点。全零和留空都自动加满。
+  · 余点优先投给本队该武将的 `pointStat`，未指定时按武将查缓存（`point_fix` 表）；没缓存就取默认方向 ——
     引擎 `DEFAULT_POINT_STAT` 里有的将用它（曹操→谋略、张辽→速度…），其余取四维成长最高的一项。
   · 交互模式逐将问一次，答完立刻缓存；同一武将下次直接默认，不再问。
   · 非交互模式不问：用缓存 → 默认 → 都没有就 0 点，来源标「假设/缺成长」。
@@ -98,6 +99,14 @@ def default_stat(hero: dict) -> tuple[str | None, str]:
     return best, "最高成长"
 
 
+def automatic_stat(hero: dict, cache: dict[str, str]) -> tuple[str | None, str]:
+    """编辑器预览、全自动加点和手动余点共用同一方向。"""
+    cached = cache.get(hero["id"])
+    if cached in STATS:
+        return cached, "缓存"
+    return default_stat(hero)
+
+
 def add_summary(add) -> tuple[str | None, int, str]:
     """已有 `add` → `(单一属性|null, 总点数, 展示文本)`。"""
     if not isinstance(add, dict):
@@ -106,7 +115,7 @@ def add_summary(add) -> tuple[str | None, int, str]:
     total = sum(numbers.values())
     used = [stat for stat, value in numbers.items() if value]
     if not used:
-        return None, 0, "未加点"
+        return None, 0, "自动加点"
     if len(used) == 1:
         return used[0], total, STAT_NAMES[used[0]]
     return None, total, "自定义"
@@ -117,17 +126,15 @@ def add_summary(add) -> tuple[str | None, int, str]:
 # --------------------------------------------------------------------------
 
 def ask_stat(ask, tell, hero: dict, level, redness, default: str | None,
-             basis: str = "", where: str = "", allow_zero: bool = False) -> str | None:
-    """问一个将「加哪一项」；回车用默认，认不出就重问。`allow_zero` 时 `0` = 不加点。"""
+             basis: str = "", where: str = "") -> str | None:
+    """回车选择提示方向，0 表示由模拟时的自动规则分配。"""
     points = budget(hero, level, redness)
     lv = _int(level)
     lv = DEFAULT_LEVEL if lv is None or lv <= 0 else lv
     red = max(0, _int(redness) or 0)
     while True:
         prompt = (f"? {where}{hero.get('name')}（{lv}级{red}红，"
-                  f"{points} 点）加哪一项？1攻 2防 3谋 4速")
-        if allow_zero:
-            prompt += " 0不加"
+                  f"{points} 点）加哪一项？1攻 2防 3谋 4速 0自动加满")
         if default:
             prompt += f"（回车={STAT_NAMES[default]}·{basis}）"
         prompt += ": "
@@ -137,20 +144,20 @@ def ask_stat(ask, tell, hero: dict, level, redness, default: str | None,
                 return default
             tell("  引擎表里没有成长值，请选 1~4。")
             continue
-        if allow_zero and raw == "0":
+        if raw == "0":
             return None
         stat = parse_stat(raw)
         if stat:
             return stat
-        tell("  输入 1~4（或 攻/防/谋/速）。")
+        tell("  输入 1~4（或 攻/防/谋/速），输入 0 自动加满。")
 
 
-def ask_slot_add(ask, tell, hero: dict, level, redness, where: str = "") -> dict:
-    """向导用：问一个方向 → 整份预算写进 `add`（`0` = 四项全 0）。"""
+def ask_slot_add(ask, tell, hero: dict, level, redness, where: str = "") -> dict | None:
+    """选择方向时写满预算，0 则省略 add，模拟时按最新缓存和预算加满。"""
     default, basis = default_stat(hero)
-    stat = ask_stat(ask, tell, hero, level, redness, default, basis, where=where, allow_zero=True)
+    stat = ask_stat(ask, tell, hero, level, redness, default, basis, where=where)
     if stat is None:
-        return {name: 0 for name in STATS}
+        return None
     return {stat: budget(hero, level, redness)}
 
 
@@ -163,7 +170,7 @@ def apply_team(team: dict, tables: profiles.Tables, cache: dict[str, str],
                label: str = "") -> tuple[dict, list[dict]]:
     """给一支队伍补齐加点，返回 `(新队伍, 每个将的说明)`。
 
-    优先级：`add`（指定）> 缓存 > 默认（引擎预设 → 四维成长最高）。只有交互模式、且没有 `add` 也没有缓存时
+    先保留手填点数，余点按本队设置 → 缓存 → 引擎预设 → 四维成长最高补齐。只有交互模式、且没有手填、指定方向或缓存时
     才问；问完通过 `save(hero_id, stat)` 落缓存。
     """
     out = copy.deepcopy(team)
@@ -178,36 +185,41 @@ def apply_team(team: dict, tables: profiles.Tables, cache: dict[str, str],
             continue
         level, redness = slot.get("level"), slot.get("redness")
         add = slot.get("add")
-        if add is not None:
-            stat, total, text = add_summary(add)
-            infos.append({"slot": POSITIONS[index] if index < 3 else "?", "heroId": hero["id"],
-                          "name": hero["name"], "stat": stat, "statName": text,
-                          "points": total, "source": "指定", "basis": ""})
+        limit = budget(hero, level, redness)
+        info = {"slot": POSITIONS[index] if index < 3 else "?", "heroId": hero["id"],
+                "name": hero["name"]}
+        stat = slot.get("pointStat")
+        if stat in STATS:
+            source, basis = "队伍指定", ""
+        else:
+            stat, basis = automatic_stat(hero, cache)
+            source = "缓存" if basis == "缓存" else "假设"
+        final_stat, used, text = add_summary(add)
+        if used:
+            if stat and 0 < used < limit:
+                # 不能覆盖该项已有的手填值，也不能将自动补入的点数写回原队伍。
+                remaining = limit - used
+                info.update(autoStat=stat, autoPoints=remaining, manual=add)
+                slot["add"] = {**add, stat: (_int(add.get(stat)) or 0) + remaining}
+                final_stat, used, text = add_summary(slot["add"])
+            else:
+                source, basis = "指定", ""
+            infos.append(dict(info, stat=final_stat, statName=text, points=used, source=source, basis=basis))
             continue
 
-        stat = cache.get(hero["id"]) if cache.get(hero["id"]) in STATS else None
-        source, basis = "缓存", ""
-        if not stat:
-            default, basis = default_stat(hero)
-            if interactive and ask:
-                stat = ask_stat(ask, tell or (lambda _line: None), hero, level, redness,
-                                default, basis, where=f"{label}{POSITIONS[index]}·")
-                source = "本次"
+        if add is None and source == "假设" and interactive and ask:
+            choice = ask_stat(ask, tell or (lambda _line: None), hero, level, redness,
+                              stat, basis, where=f"{label}{POSITIONS[index]}·")
+            if choice:
+                stat, source = choice, "本次"
                 if save:
                     save(hero["id"], stat)
                 cache[hero["id"]] = stat
-            else:
-                stat, source = default, "假设"
         if not stat:
-            infos.append({"slot": POSITIONS[index] if index < 3 else "?", "heroId": hero["id"],
-                          "name": hero["name"], "stat": None, "statName": "未加点",
-                          "points": 0, "source": "缺成长", "basis": basis})
+            infos.append(dict(info, stat=None, statName="未加点", points=0, source="缺成长", basis=basis))
             continue
-        number = budget(hero, level, redness)
-        slot["add"] = {stat: number}
-        infos.append({"slot": POSITIONS[index] if index < 3 else "?", "heroId": hero["id"],
-                      "name": hero["name"], "stat": stat, "statName": STAT_NAMES[stat],
-                      "points": number, "source": source, "basis": basis})
+        slot["add"] = {stat: limit}
+        infos.append(dict(info, stat=stat, statName=STAT_NAMES[stat], points=limit, source=source, basis=basis))
     return out, infos
 
 
@@ -217,6 +229,12 @@ def line(label: str, infos: list[dict]) -> str | None:
         return None
     parts = []
     for info in infos:
-        name = info["statName"] if info["source"] != "假设" else f"{info['statName']}·{info['basis']}"
+        name = info["statName"]
+        if info.get("autoPoints"):
+            manual = "、".join(f"{STAT_NAMES[k]}{info['manual'][k]}点" for k in STATS
+                              if _int(info["manual"].get(k)))
+            name = f"手填{manual}，自动补{STAT_NAMES[info['autoStat']]}{info['autoPoints']}点"
+        if info["source"] == "假设":
+            name += f"·{info['basis']}"
         parts.append(f"{info['name']}→{name}({SOURCE_NAMES.get(info['source'], info['source'])})")
     return f"  加点 {label} " + " ".join(parts)

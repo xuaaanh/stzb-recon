@@ -8,7 +8,7 @@
 
 错误（会拦住模拟）只有「引擎根本算不了」的项目：
     缺武将 / 缺战法 / 缺宝物 / 词条不属于这件宝物 / 兵种引擎没有 / 队伍不是三将
-    学习战法超过 2 个 / 同一个战法填了两遍 / 主战法重复填
+    学习战法超过 2 个 / 同一个战法填了两遍 / 主战法重复填 / 加点方向无效
 
 警告（照样算，但要把话说清楚）只针对**引擎会静默改掉**的输入：
     等级超出引擎 40~50（按边界算）、红度超出 0~5、战法等级超出 1~10、
@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from . import profiles
+from . import points, profiles
 
 POSITIONS = ("大营", "中军", "前锋")
 
@@ -290,6 +290,8 @@ def _check_slot(slot, index: int, tables: profiles.Tables, report: Report) -> No
         report.errors.append(Issue("hero", f"缺武将：{hero_id} ← {where}（引擎武将表里没有）"))
     _check_level(slot, where, report)
     _check_redness(slot, where, report)
+    if slot.get("pointStat") not in (None, "") and slot["pointStat"] not in points.STATS:
+        report.errors.append(Issue("points", f"{where} 加点方向无效，请选择自动、攻击、防御、谋略或速度"))
     _check_troop(slot, where, tables, report)
     _check_skills(slot, where, hero, tables, report)
     _check_treasure(slot, where, tables, report)
