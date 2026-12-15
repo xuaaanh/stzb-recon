@@ -1,0 +1,49 @@
+<!doctype html><html lang="zh-CN" data-theme="dark"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="session" content="__SESSION__">
+<title>率土 · 战场手册</title><link rel="stylesheet" href="/ui.css"><script defer src="/ui.js"></script></head>
+<body><header><div class="wrap bar"><div class="brand"><i>率</i>率土 <span>战场手册</span></div>
+<nav><button data-page="field" class="active">战场</button><button data-page="sim">模拟</button><button data-page="teams">我的队伍</button><button data-page="library">战报库</button><button data-page="review">回测</button></nav>
+<div class="right tools"><span id="lamp">连接中</span>
+<button id="theme" aria-label="切换到浅色模式">
+<svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>
+<svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 13A9 9 0 1111 3a8 8 0 0010 10Z"/></svg><span>浅色</span></button><button id="exit" title="停止监听并退出本机服务">退出</button></div></div></header>
+<main class="wrap"><div id="error" hidden></div>
+<section id="field">
+<div class="bar lead"><div><small id="when">实时观测</small><h1 id="title">战场总览</h1><div id="subtitle"></div></div>
+<div class="right"><select id="history" hidden aria-label="重放点击"></select><button id="player">我的角色</button><button id="read">手动同步</button><button class="primary" id="start">开始监听</button></div></div>
+<div class="field-head bar"><h2>地块部队</h2><span id="status"></span>
+<form id="autoForm" class="bar"><label>自动推荐 <input id="autoRuns" type="number" min="1" max="2000" required autocomplete="off"> 场</label><button id="applyRuns" type="submit">设为默认</button></form>
+<label class="allySwitch right"><input type="checkbox" role="switch" id="showAllies" autocomplete="off">显示盟友 <span id="allyCount"></span></label>
+<button class="link" id="rulesToggle" aria-expanded="false" aria-controls="rules">识别与推荐规则</button></div>
+<div id="rules" hidden>
+<p>后驻守先接敌。序号沿用已观测顺序，同秒或缺少时间时不排先后。同一坐标再次点击时更新并置顶。只有最新地块跟随地图更新，旧格保留当时的部队名单。星号表示红度由兵力反推。每次点击按当前地图名单重建，标注「地图」的时间为点击前的观测时间。平局按五分钟倒计时，到点后等待新的部队信息。</p>
+<p>盟友和本人默认隐藏，不参与实战测算。归属待确认的队伍仍展示。历史推荐统计全库双方三将及站位都相同的战报，不限玩家与攻守。镜像对局按攻方计一次。无匹配对局时不显示胜率。自动推荐按上方保存的场次比较所有已保存队伍，初始每组 100 场。比较中显示已完成队伍的暂时排名。手动测算场次单独设置。本人战报沿用同将同位同兵种的已保存队伍。其他玩家缺少特性时，展开队伍选择预设，保存后自动计算。</p>
+<p>胜率为胜场数除以总场数，平局计入总场数。战损比为敌方净损合计除以我方净损合计，净损已扣除伤兵。</p></div>
+<div id="filters" role="group" aria-label="筛选部队状态"></div>
+<div id="armies"></div>
+</section>
+<section id="sim" hidden><div class="lead bar"><div><small>临时调整在刷新后清空。武将特性预设单独保存，战场推荐也会使用。</small><h1>对战模拟</h1></div><button class="right" id="resetSim" hidden>还原全部调整</button></div>
+<div class="card"><h2>选择对手</h2><div class="bar inputs"><label>来源<select id="source"><option value="archive">历史战报</option><option value="team">已保存队伍</option><option value="custom">手动配置 / 导入 JSON</option></select></label>
+<label class="grow" id="opponentBox">对手<select id="opponent"></select></label><button id="custom" hidden>配置对手</button>
+<label>双方兵力<select id="troops"><option value="full">满编</option><option value="actual">战报实际</option><option value="total">指定总数</option></select></label><input id="total" type="number" aria-label="总兵力" min="3" value="27000" hidden></div>
+<div class="bar inputs"><label>攻守方式<select id="direction"><option value="swap">轮换攻守 · 平局比剩余兵力比例</option><option value="attack">我方进攻 · 保留平局</option><option value="defend">我方防守 · 保留平局</option></select></label>
+<span class="right" id="enemyActions" hidden><small id="enemyChanged"></small><button id="resetEnemy" hidden>还原</button><button id="editEnemy">调整对手</button></span></div>
+<div id="preview"></div></div></section>
+<section id="teams" hidden><div class="bar lead"><div><small>本地保存 · 与终端共用</small><h1>我的队伍</h1></div><button class="right primary" id="new">＋ 新建队伍</button></div><div id="roster"></div></section>
+<section id="library" hidden><div class="bar lead"><div><small id="summary"></small><h1>战报阵容</h1></div><input type="search" class="right" aria-label="搜索战报" id="search" placeholder="搜索玩家、武将、战报号"></div>
+<div class="card scroll"><table><thead><tr><th>玩家</th><th>三将组合</th><th>记录次数</th><th>最近战报</th><th>操作</th></tr></thead><tbody id="libraryRows"></tbody></table></div></section>
+<section id="review" hidden><div class="bar lead"><div><small>历史快照 · 按净战损统计</small><h1>个人战报回测</h1></div><select class="right" id="snapshots" aria-label="选择回测记录"></select></div><div id="audit"></div></section>
+<section id="compute"><div class="card"><div class="bar"><h2>我方出战队伍</h2><button class="link right" id="all">全选 / 取消</button></div>
+<div id="choices"></div><div id="adjusted"></div><div class="bar inputs"><label>每组场次<input id="runs" type="number" min="1" max="2000" value="300"></label><div id="gearMode"></div>
+<small class="grow" id="rule"></small><button class="primary" id="measure">测算驻守栈</button></div></div><div id="result"></div></section>
+<footer><span id="counts"></span><span>仅本机 · 引擎模拟结果供参考</span></footer></main>
+<dialog id="edit"><form id="editor"><div class="bar"><h2 id="editTitle">编辑队伍</h2><button type="button" class="right" id="cancel">关闭</button></div>
+<div class="bar inputs"><label class="grow">队名<input id="teamName" required maxlength="64"></label><label>士气<input type="number" min="0" id="morale" required></label><label>导入队伍 JSON<input type="file" id="upload" accept=".json"></label></div>
+<div id="fields"></div><div id="editNote"></div><div class="bar"><small id="editorHint"></small><button class="right primary" id="save">保存队伍</button></div></form></dialog>
+<dialog id="presets" aria-labelledby="presetTitle"><form id="presetForm">
+<div class="bar"><h2 id="presetTitle">选择兵种特性</h2><button class="right" id="closePresets" type="button">取消</button></div>
+<p>战报未提供以下武将的特性。每将选一到两项，或选“不带特性”。</p>
+<p>预设保存在当前本地库，适用于其他玩家的同一武将。兵种不兼容时会重新询问。本人队伍不受影响。</p>
+<div id="presetFields"></div><p id="presetError" role="alert"></p>
+<div class="bar"><button id="savePreset" class="primary right" type="submit">保存预设</button></div></form></dialog>
+<div id="toast" role="status" hidden></div></body></html>

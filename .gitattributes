@@ -1,0 +1,7 @@
+* text=auto
+*.bat text eol=crlf
+*.py text eol=lf
+*.js text eol=lf
+*.ts text eol=lf
+*.mts text eol=lf
+*.ico binary

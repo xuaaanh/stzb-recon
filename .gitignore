@@ -1,0 +1,33 @@
+# Local user data and private project notes
+/state/
+/teams/
+/.workbuddy/
+/README.local.md
+/CONVENTIONS.md
+/PLAN.md
+/STATUS.md
+.env
+.env.*
+*.sqlite*
+*.db
+*.log
+*.pcap
+*.pcapng
+
+# Build outputs and development environments
+/.build/
+/build/
+/dist/
+/release/
+/.venv/
+/venv/
+*.exe
+*.zip
+*.spec
+*.egg-info/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.idea/
+.vscode/
+node_modules/

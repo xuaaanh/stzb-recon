@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "stzb-auto"
+version = "1.0.0"
+description = "率土之滨：本地抓包认队 + 战斗胜率测算（fight / sim 两种模式）"
+requires-python = ">=3.11"
+dependencies = ["pypinyin>=0.50"]
+
+[project.scripts]
+stzb-auto = "stzb_auto.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["stzb_auto*"]
+
+[tool.setuptools.package-data]
+"stzb_auto" = ["static/*"]
+"stzb_auto.vendor" = ["data/*.json"]
