@@ -4,18 +4,49 @@
 
 [下载 Windows x64 客户端](https://github.com/xuaaanh/stzb-recon/releases/latest) · [版本记录](https://github.com/xuaaanh/stzb-recon/releases)
 
-## 快速开始
+## 第一次使用
 
-1. 在 Releases 下载文件名带 `windows-x64` 的 EXE，或下载 ZIP 并解压到可写目录。只需一种。双击 EXE 即可打开独立窗口，无需另装 Python 或 Node。
-2. 点击「设置我的角色」，填写战报里显示的角色名。进入「我的队伍」新建队伍，或在「战报库」里点「复制建队」。
-3. 在游戏中打开个人或同盟战报，等待同步。点击地图地块后，在「战场」查看已识别的部队和历史战绩。展开一支对手队伍可查看测算结果。
-4. 在「模拟」里选择对手和己方队伍，按需修改兵力、战法、兵种特性或宝物。临时调整不覆盖保存的队伍。
+**实时看地块、同步新战报**需要先安装一次 Wireshark，并在安装时保留 Npcap。以后只需双击助手，无需打开 Wireshark。**只做模拟或查看已有战报**可以跳过第 1 步。
+
+### 1. 安装实时监听组件
+
+1. 打开 [Wireshark 官方下载页](https://www.wireshark.org/download.html)，在稳定版下选择 **Windows x64 Installer**，不要选 PortableApps 便携版。
+2. 运行安装程序，保留默认组件。看到 **Install Npcap** 时保持勾选，按提示完成 Npcap 和 Wireshark 两个安装向导。若已装好 Npcap，可沿用现有版本。
+3. 若安装程序提示重启，请重启后再开助手。Wireshark 的 Windows 安装包已包含 Npcap，无需单独下载。[查看官方安装说明](https://www.wireshark.org/docs/wsug_html_chunked/ChBuildInstallWinInstall.html)
+
+助手调用 Wireshark 附带的 `dumpcap.exe`，由 Npcap 驱动读取本机流量。仅安装 Npcap 无法启动实时监听。
+
+### 2. 打开助手
+
+在 [Releases](https://github.com/xuaaanh/stzb-recon/releases/latest) 的 **Assets** 里任选一种下载方式。无需下载 Source code，也无需另装 Python 或 Node.js。
+
+- **EXE**　把文件名带 `windows-x64` 的 EXE 放到一个可写的文件夹，双击打开。
+- **ZIP**　将文件名带 `windows-x64` 的 ZIP 完整解压，双击里面的 `率土助手.exe`。
+
+点「设置我的角色」，输入战报中显示的角色名。在「我的队伍」新建队伍，或在「战报库」点「复制建队」。首次使用时战报库和队伍列表为空。
+
+### 3. 确认监听成功
+
+1. 在同一台电脑上打开游戏和助手。助手右上角显示「等待游戏数据」时，监听已启动。
+2. 在游戏里打开一次个人或同盟战报，再点一个地图地块。右上角变成「已接收 … 帧」，说明助手已收到游戏数据。
+3. 在「战报库」查看已同步的战报，在「战场」查看已识别的部队。也可以在「模拟」里选择对手和己方队伍，临时调整兵力、战法、兵种特性或宝物。
 
 模拟结果受引擎覆盖范围、兵力、兵种特性和样本量影响。没有观测到的部队不会出现在地图列表中。请把结果作为参考。
 
+## 常见问题
+
+| 遇到的情况 | 处理方法 |
+|---|---|
+| 提示找不到 `dumpcap` | 检查默认路径 `C:\Program Files\Wireshark\dumpcap.exe`。若未安装，按第 1 步安装完整版。装好后重新打开助手。 |
+| 提示自动监听未启动 | 确认已完成 Npcap 安装，打开游戏并登录，再点「开始监听」。仅做模拟时可忽略此提示。 |
+| 一直显示「等待游戏数据」 | 确认游戏在本机运行。切换网络或 VPN 后，点「停止监听」再点「开始监听」，重新打开战报或点击地块。 |
+| 收到了数据但地块没有部队 | 将地图拖远再移回来，重新点击地块。服务器可能只下发了地块信息。 |
+| 提示 8778 端口被占用 | 先在旧版网页右上角点「退出」。只关闭浏览器标签页不会结束服务。 |
+| 提示缺少 WebView2 | 从 [微软官网](https://developer.microsoft.com/en-us/microsoft-edge/webview2/) 下载并安装 WebView2 Runtime，再打开助手。 |
+
 ## 运行环境与本地数据
 
-- 支持 Windows x64，需要 Microsoft Edge WebView2 运行时。实时监听需要 Wireshark 的 dumpcap 和 Npcap。请仅在本人有权使用的设备和网络上使用。
+- 支持 Windows x64，需要 Microsoft Edge WebView2 运行时。请仅在本人有权使用的设备和网络上使用。
 - 客户端默认开启实时监听。点「停止监听」可单独使用模拟和历史数据，也可以从命令行给 EXE 加 `--no-listen` 参数启动。
 - 网页服务仅绑定 `127.0.0.1:8778`。启动客户端前请先退出旧的网页版。关闭客户端窗口或点「退出」会停止本地服务。
 - `state/` 保存本地数据库、监听记录、回测快照和窗口缓存。`teams/` 保存个人队伍。目录位于 EXE 旁边，首次启动时自动创建。请勿公开上传这两个目录，反馈问题时请隐去个人信息。
