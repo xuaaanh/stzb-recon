@@ -263,7 +263,7 @@ function pick(title,x,fallback,progress=""){
   (x?'<b>'+esc(x.mine)+'</b><small>'+x.runs+' 场 · 胜率 '+win(x)+' · 战损比 '+ratio(x)+'</small>':'<span>'+fallback+'</span>')+'</span>';
 }
 function advice(r){
- if(friendly(r)||!r.battle)return '<span class="noPick">'+(friendly(r)?"友方不参与推荐":"未匹配到阵容")+'</span>';
+ if(friendly(r)||!r.battle)return '<span class="noPick">'+(friendly(r)?"友方不参与推荐":esc(r.basis||"未匹配到阵容"))+'</span>';
  const m=r.monte,reason=m?.error?.includes("缺战法")?"缺战法":"无法测算",progress=m?.total?m.done+'/'+m.total+' 队':'';
  return pick("历史推荐",r.record?.exact?.[0],r.record?"暂无匹配对局":"统计中…")+
   pick("蒙特卡洛",m?.rows?.[0],r.needsTraits?'<span class="pending">展开选择兵种特性</span>':m?.total?"正在测算…":m?reason+" · 展开查看":'等待测算',progress);
@@ -299,6 +299,7 @@ function armyCard(r,t){
  const time=r.group==="平局"?"再战 "+r.arrival:r.group==="驻守"?"驻守 "+r.reside:"到达 "+r.arrival;
  const red=i=>r.redSource[i]==="假设"?"红度未知":(r.red[i]??"?")+" 红"+(r.redSource[i]==="兵力"?"*":"");
  const team=members.length?members.map((h,i)=>'<span>'+esc(h.name)+' <em>'+esc(red(i))+'</em></span>').join(""):esc(r.units||"阵容未知");
+ const hint=r.match==="兵种全对"?"同兵种推测":r.match?.endsWith("推测")?r.match:"";
  const formation=!members.length?"":'<div class="formation">'+members.map((h,i)=>
   '<div><div class="member"><small>'+positions[i]+'</small><strong>'+esc(h.name)+(h.level?' Lv.'+esc(h.level):'')+'</strong><span>'+esc(red(i))+'</span></div>'+
   '<p>'+esc(h.skills?.replaceAll("/"," / ")||"战法未知")+'</p><small>'+esc(h.unit||"兵种未知")+' · '+esc(traitText(h))+'</small><br>'+
@@ -309,7 +310,7 @@ function armyCard(r,t){
  return '<details class="squad '+groupStyles[r.group]+'" data-key="'+esc(t.wid+"-"+r.armyId)+'">'+
   '<summary><span class="who"><b>'+esc(r.player)+'</b><small>'+badge+
   (state.active&&r.deadline?' <b data-deadline="'+esc(r.deadline)+'"></b>':"")+'</small></span>'+
-  '<span class="lineup">'+team+(r.match==="兵种全对"?' <small>同兵种推测</small>':"")+'</span>'+advice(r)+'<span class="expand" aria-hidden="true">⌄</span></summary>'+
+  '<span class="lineup">'+team+(hint?' <small>'+esc(hint)+'</small>':"")+'</span>'+advice(r)+'<span class="expand" aria-hidden="true">⌄</span></summary>'+
   '<div class="more">'+formation+'<p>'+esc(meta.join(" · "))+'</p>'+scores(r)+'<div class="bar">'+action+'</div></div></details>';
 }
 function tileCard(t,first,rows){

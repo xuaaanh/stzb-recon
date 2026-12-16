@@ -570,10 +570,10 @@ class Store:
             if old and (old["last_seen"] or 0) > when:
                 continue
             same = old and old["user_id"] == one.user and old["target"] == one.target
-            if (same and old["home"] == one.home and not one.unit_ids
-                    and old["units_key"] and one.user):
-                one.unit_ids = [int(n) for n in old["units_key"].split(",") if n]
-                one.units = (old["units_text"] or "").split("/") if old["units_text"] else []
+            if (same and old["home"] == one.home and not one.unit_ids and not one.units
+                    and (old["units_key"] or old["units_text"]) and one.user):
+                cached = stack.from_row(dict(old))
+                one.unit_ids, one.units = cached.unit_ids, cached.units
             if here and one.local_stay and one.local_stay == one.arrive:
                 self.db.execute("INSERT OR REPLACE INTO local_stays VALUES (?,?,?,?)",
                                 (one.id, one.home, one.arrive, when))

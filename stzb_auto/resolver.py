@@ -10,20 +10,33 @@
     3. 全局同兵种组合唯一
     4. 兵种部分相同或对应多种阵容时，保留未知，不自动拿去测算
 
+新地图仅有弓步骑时，单独按该玩家的战报核对，必要时用同一部队的旧兵种消歧。
 第 1 条之外的都只是「推测」，`-v` 里会写明依据与见过几次。
 连一个候选都没有时**不编**：返回原因（兵种没进阶 / 库里没有相近阵容），由渲染层标 `[未观测]`。
 """
 
 from __future__ import annotations
 
-from .vendor import lineups
+from .vendor import gamedata, lineups
 
 #: 一次最多给几个候选（第一个是主推断）
 LIMIT = 3
 
 
+def _classes(units_key):
+    """实测战报兵种个位为弓步骑。62 也在实抓战报中出现，旧兵种表尚未收录。"""
+    parts = units_key.split(",")
+    if len(parts) != 3 or not all(n.isdecimal() for n in parts):
+        return None
+    ids = [int(n) for n in parts]
+    if any(n % 10 not in gamedata.CLASSES or
+           (n not in lineups.BASE and n != 62 and not gamedata.unit(n)) for n in ids):
+        return None
+    return tuple(sorted(gamedata.CLASSES[n % 10] for n in ids))
+
+
 class Library:
-    """战报库的三个索引 + 人工确认表；建一次，点击时零查询（`refresh` 后生效）。"""
+    """缓存战报索引和人工确认表，调用 `refresh` 后纳入新战报。"""
 
     def __init__(self, store):
         self.store = store
@@ -32,6 +45,11 @@ class Library:
     def refresh(self) -> "Library":
         self.known, self.by_player, self.by_player_units = self.store.lineup_index()
         self.fixed = self.store.fixed_lineups()
+        self.by_player_classes = {}
+        for (player, key), lineups_seen in self.by_player_units.items():
+            classes = _classes(key)
+            if classes:
+                self.by_player_classes.setdefault((player, classes), {})[key] = lineups_seen
         return self
 
     def resolve(self, one, limit: int = LIMIT) -> dict:
@@ -42,32 +60,62 @@ class Library:
         """
         ids = tuple(one.unit_ids)
         player = one.who
-        rows, why = lineups.guess(ids, self.known, player, self.by_player, limit=max(2,limit),
-                                  fixed=self.fixed, by_player_units=self.by_player_units)
-        if rows and rows[0][2] != "已确认":
-            if len(ids) != 3 or any(not i for i in ids):
-                rows, why = [], "未收到完整三兵种"
-            elif rows[0][2] not in ("这人用过", "兵种全对"):
-                rows, why = [], "只有部分兵种相符，阵容未知"
-            elif len(rows) > 1:
-                rows, why = [], "同兵种对应多支队伍，阵容未知"
         result = {
             "army_id": one.id,
             "player": player,
             "units_key": one.units_key,
             "unit_names": list(one.units),
-            "candidates": rows,
-            "basis": rows[0][2] if rows else "",
+            "candidates": [],
+            "basis": "",
             "profile": None,
-            "why": why,
+            "why": "",
         }
+        if not ids and one.units:
+            return self._resolve_classes(one, result)
+        if len(ids) != 3 or not all(ids):
+            result["why"] = "未收到完整三兵种"
+            return result
+        rows, why = lineups.guess(ids, self.known, player, self.by_player, limit=max(2, limit),
+                                  fixed=self.fixed, by_player_units=self.by_player_units)
+        if rows and rows[0][2] not in ("已确认", "这人用过", "兵种全对"):
+            rows, why = [], "只有部分兵种相符，阵容未知"
+        elif len(rows) > 1:
+            rows, why = [], "同兵种对应多支队伍，阵容未知"
         if not rows:
+            result["why"] = why
             return result
         lineup, _count, _how = rows[0]
+        result.update(candidates=rows, basis=_how)
         units = None if _how == "已确认" else one.units_key
         result["profile"] = self._profile(player, lineup, units) or self._profile(None, lineup, units)
         if result["profile"] is None:
             result.update(why="没有匹配的五星队伍", candidates=[], basis="")
+        return result
+
+    def _resolve_classes(self, one, result):
+        """只取同一玩家、同一基础兵种组合的完整档案。保留二级兵种约束。"""
+        if len(one.units) != 3 or "未知" in one.units:
+            result["why"] = "未收到完整三兵种"
+            return result
+        groups = self.by_player_classes.get((one.name, tuple(sorted(one.units))))
+        if not groups:
+            result["why"] = "仅收到基础兵种，该玩家暂无对应战报"
+            return result
+        if len(groups) == 1:
+            key = next(iter(groups))
+            basis = "同玩家基础兵种推测"
+        else:
+            key = one.prior_units_key
+            basis = "同部队历史兵种推测"
+        if key not in groups or len(groups[key]) != 1:
+            result["why"] = "该玩家有多支相同基础兵种的队伍，无法确定阵容"
+            return result
+        lineup, count = next(iter(groups[key].items()))
+        profile = self._profile(one.name, lineup, key)
+        if profile:
+            result.update(candidates=[(lineup, count, basis)], basis=basis, profile=profile)
+        else:
+            result["why"] = "没有匹配的五星队伍"
         return result
 
     def _profile(self, player: str | None, lineup: tuple, units=None) -> dict | None:

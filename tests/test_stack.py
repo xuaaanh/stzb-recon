@@ -32,6 +32,24 @@ def detail(army_id, user, home, target, arrive, is_stay, hero_type="3,23;2,32;3,
 
 class ParseTest(unittest.TestCase):
 
+    def test_map_and_detail_read_facade_classes_without_claiming_advancement(self):
+        # 12 月 17 日 35 列地图、0x003C 同结构的合成样本。槽 33 是整队代码。
+        row = compact(101, HOME, HOME, NOW - 60, "") + [22, 3]
+        row[15] = "101174,0,3;0,0,3;0,0,1;"
+        body = dict(armyid=1, facade_ids=row[15], new_army_hero_type=22)
+        for one in (stack.from_compact(1, row, NOW), stack.from_detail(body, NOW)):
+            self.assertEqual(one.unit_slots, ["骑", "骑", "弓"])
+            self.assertEqual(one.unit_ids, [])
+        row[16] = "1,11;3,53;3,13;"
+        self.assertEqual(stack.from_compact(1, row, NOW).unit_ids, [11, 53, 13])
+
+    def test_facade_preserves_empty_slots_and_ignores_old_pairs(self):
+        row = compact(101, HOME, HOME, NOW - 60, "") + [18, 1]
+        row[15] = "0,0,0;0,0,3;0,0,0;"
+        self.assertEqual(stack.from_compact(1, row).unit_slots, ["未知", "骑", "未知"])
+        for row[15] in ("0,0;0,0;0,0;", None, "0,0,1;0,0,2;", "x,0,3;0,0,2;0,0,1;"):
+            self.assertEqual(stack.from_compact(1, row).units, [])
+
     def test_compact_reads_units_and_reside_time(self) -> None:
         one = stack.from_compact(86308491, compact(101, HOME, HOME, NOW - 3600,
                                                    "3,23;2,32;3,23;", NOW - 30), NOW)

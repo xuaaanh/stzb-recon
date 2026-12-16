@@ -131,6 +131,7 @@ class Watcher:
         self.finished: list[Click] = []
         self.pending: list[stack.Army] = []
         self.latest: dict[int, stack.Army] = {}
+        self.unit_history: dict[tuple[int, int], tuple[float, int | None, str]] = {}
         self.live_map = live_map
         self.blocks: dict[int, set[int]] = {}
         self.removed: dict[int, float] = {}
@@ -247,8 +248,21 @@ class Watcher:
                         if old_name != data[2]:
                             self.player_revision += 1
 
+    def _unit_hint(self, one):
+        """旧地图仅提供消歧线索，不能据此补成员、位置或驻守状态。"""
+        if not one.id or not one.user:
+            return
+        key = one.user, one.id
+        seen, reside, units = self.unit_history.get(key, (0, 0, ""))
+        if one.seen_at < seen:
+            return
+        if one.unit_ids:
+            self.unit_history[key] = one.seen_at, one.reside_time, one.units_key
+        elif one.units and reside and reside == one.reside_time:
+            one.prior_units_key = units
+
     def load_players(self, folder):
-        """只复用旧地图的同盟信息，不把上次的部队当成本轮观测。"""
+        """复用旧地图的同盟和兵种线索，不把上次的部队当成本轮观测。"""
         for mid in (MAP_ENTITIES, TILE_ENTITIES):
             path = Path(folder) / "messages" / f"0x{mid:04X}.jsonl"
             if not path.is_file():
@@ -260,12 +274,19 @@ class Watcher:
                     except ValueError:
                         continue
                     if isinstance(record, dict) and isinstance(record.get("t"), (float, int)):
-                        self._players(record.get("body"), record["t"])
+                        body = record.get("body")
+                        self._players(body, record["t"])
+                        if isinstance(body, list) and len(body) > 6 and isinstance(body[6], dict):
+                            slot = stack.COMPACT["army_hero_type"]
+                            for aid, row in body[6].items():
+                                if isinstance(row, list) and len(row) > slot and row[slot]:
+                                    self._unit_hint(stack.from_compact(aid, row, record["t"]))
         self.names.clear()
 
     def _keep(self, click: Click | None, one: stack.Army) -> None:
         if not one.id:
             return
+        self._unit_hint(one)
         self.removed.pop(one.id, None)
         one.name = one.name or self.names.get(one.user or 0, "")
         self.latest[one.id] = one

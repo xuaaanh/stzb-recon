@@ -10,4 +10,4 @@
     stzb-warroom      抓包与协议解析（GPL-3.0，已复制进 vendor/）
 """
 
-__version__ = "1.1.0"
+__version__ = "1.1.1"

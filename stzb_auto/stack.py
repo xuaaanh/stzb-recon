@@ -8,7 +8,7 @@
     九宫格 `ring` / `coverage` —— M2 只统计「已知几格」，**不猜缺格**（M6 才做实验）
 
 `0x13A4` 的结构（warroom 对齐出来的）：body[1] = {玩家 id: [名字, …]}，
-body[6] = {部队 id: [33 列]}；列下标见 `COMPACT`。
+body[6] = {部队 id: [33 或 35 列]}；列下标见 `COMPACT`。
 `0x003C` 是一条带字段名的 dict（armyid / userid / is_stay / reside_wid / target_wid / …）。
 """
 
@@ -16,12 +16,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from .vendor import gamedata
 from .vendor.armies import unit_ids as _unit_ids
 from .vendor.armies import units as _unit_names
 
 #: `is_stay` 的取值：1 = 驻守在该地块
 STAY = 1
-#: `0x13A4` 那 33 列里我们用到的那几个下标（与 vendor/armies.py 的 COMPACT 一致，另加 reside_time）
+#: 12 月 17 日的 35 列地图帧在槽 15 附带基础兵种，槽 16 为空。
 COMPACT = {
     "userid": 1,
     "reside_wid": 2,
@@ -29,6 +30,7 @@ COMPACT = {
     "begin_time": 4,
     "end_time": 5,
     "target_type": 9,
+    "facade_ids": 15,
     "army_hero_type": 16,
     "reside_time": 23,
 }
@@ -78,6 +80,7 @@ class Army:
     stale: bool = False
     draw_until: int = 0
     local_stay: int | None = None  # 先见来袭、再见驻守时才记录对应到达秒
+    prior_units_key: str = ""  # 同一部队旧地图的二级兵种，仅供消歧
 
     @property
     def order_time(self):
@@ -137,8 +140,29 @@ def _at(row: list, index: int):
     return row[index] if len(row) > index else 0
 
 
+def _troops(hero_type, facade):
+    """旧帧有二级兵种。新帧只展示每个外观槽第三项的弓步骑，保留空位。
+
+    基础兵种不能写入 unit_ids，否则会被认作明确未进阶的二级兵种记录。
+    """
+    if isinstance(hero_type, str) and hero_type:
+        return _unit_ids(hero_type), _unit_names(hero_type)
+    if not isinstance(facade, str):
+        return [], []
+    slots = facade.rstrip(";").split(";")
+    if len(slots) != 3:
+        return [], []
+    names = []
+    for slot in slots:
+        parts = slot.split(",")
+        if len(parts) != 3 or not all(p.isascii() and p.isdigit() for p in parts):
+            return [], []
+        names.append(gamedata.CLASSES[int(parts[2])] if parts[2] in ("1", "2", "3") else "未知")
+    return [], names
+
+
 def from_compact(army_id, row: list, when: float = 0) -> Army:
-    """`0x13A4` 的 33 列 → `Army`。
+    """`0x13A2` / `0x13A4` 地图行 → `Army`。
 
     状态只能**推定**：到达时间在将来 ⇒ 在路上；否则当它停着（`state_src="推定"`）。
     到达时间是 0（这一帧没说）就不猜，留 `staying=None`。
@@ -147,7 +171,7 @@ def from_compact(army_id, row: list, when: float = 0) -> Army:
         army_id = int(army_id)
     except (TypeError, ValueError):
         army_id = 0
-    hero_type = _at(row, COMPACT["army_hero_type"])
+    ids, names = _troops(_at(row, COMPACT["army_hero_type"]), _at(row, COMPACT["facade_ids"]))
     home = _at(row, COMPACT["reside_wid"]) or 0
     target = _at(row, COMPACT["target_wid"]) or home
     arrive = _at(row, COMPACT["end_time"]) or 0
@@ -176,8 +200,7 @@ def from_compact(army_id, row: list, when: float = 0) -> Army:
         target=target,
         begin=begin,
         arrive=arrive, draw_until=arrive if draw else 0,
-        unit_ids=_unit_ids(hero_type),
-        units=_unit_names(hero_type),
+        unit_ids=ids, units=names,
         kind=TARGET_KINDS.get(_at(row, COMPACT["target_type"]), _at(row, COMPACT["target_type"])),
         staying=staying,
         state_src=src,
@@ -193,7 +216,7 @@ def from_detail(body: dict, when: float = 0) -> Army | None:
         return None
     home = body.get("reside_wid") or 0
     target = body.get("target_wid") or home
-    hero_type = body.get("army_hero_type") or ""
+    ids, names = _troops(body.get("army_hero_type"), body.get("facade_ids"))
     flag = body.get("is_stay")
     known = flag in (0, 1, "0", "1")
     return Army(
@@ -203,8 +226,7 @@ def from_detail(body: dict, when: float = 0) -> Army | None:
         target=target,
         begin=body.get("begin_time") or 0,
         arrive=body.get("end_time") or 0,
-        unit_ids=_unit_ids(hero_type),
-        units=_unit_names(hero_type),
+        unit_ids=ids, units=names,
         morale=body.get("shiqi") or 0,
         speed=body.get("speed") or 0,
         kind=TARGET_KINDS.get(body.get("target_type"), body.get("target_type")),
@@ -263,8 +285,9 @@ def merge(old: Army, new: Army) -> Army:
         old.user = new.user
     if new.name:
         old.name = new.name
-    if new.unit_ids:
+    if new.unit_ids or new.units:
         old.unit_ids, old.units = list(new.unit_ids), list(new.units)
+        old.prior_units_key = new.prior_units_key
     if new.reside_time:
         old.reside_time = new.reside_time
     if new.local_stay:
