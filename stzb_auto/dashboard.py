@@ -8,7 +8,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import affixes, recommend, assess, bridge, listen, paths, points, profiles, render, resolver, sim, stack, teams, traits, validate, watcher
+from . import affixes, recommend, assess, bridge, listen, paths, points, profiles, render, resolver, sim, stack, teams, team_sync, traits, validate, watcher
 from .listen import GameCapture as Capture
 
 AUTO_RUNS = 100
@@ -172,7 +172,7 @@ class Dashboard:
         except (TypeError, ValueError):
             self.auto_runs = AUTO_RUNS
         self.matchups = None
-        self.mine = teams.load_all()
+        self.mine = self.current_teams()
         self.book = traits.TraitBook(db, self.tables, self.mine, self.player)
         self.trait_revision = 0
         self.auto = None
@@ -180,6 +180,8 @@ class Dashboard:
         self.replay = replay
         self.levels = {}
         self.level_errors = []
+        self.personal = None
+        self.team_revision = 0
         if replay:
             self.db.ingest(replay, self.tables)
             self.library.refresh()
@@ -188,16 +190,26 @@ class Dashboard:
                 self.history.append((self.tile, self.groups, self.stale, click))
         self.sync_levels()
 
+    def current_teams(self):
+        return [t for t in teams.load_all() if team_sync.belongs(t, self.player)]
+
     def sync_levels(self):
+        """启动、切换角色及战报入库后，同步本人等级与已保存的整队配置。"""
         # 离线重放的样本不能改写实战队伍。
         if self.replay:
             return
-        self.levels = self.db.latest_levels(self.player, self.tables)
-        updated, self.level_errors = teams.sync_levels(self.levels)
-        if updated:
-            self.mine = teams.load_all()
-            self.book.configured = self.mine
+        mine = self.current_teams()
+        self.personal = team_sync.PersonalReports(self.db, self.tables, self.player, mine)
+        self.levels = self.personal.levels
+        self.level_errors = []
+        if mine and (self.levels or self.personal.latest):
+            updated, self.level_errors = teams.update_files(self.personal.update)
+            if updated:
+                mine = self.current_teams()
+        if mine != self.mine:
+            self.mine = self.book.configured = mine
             self.reset_suggestions()
+        self.team_revision += 1
 
     def present(self, click, *, preview=False):
         if not preview:
@@ -263,6 +275,8 @@ class Dashboard:
                 rows.append({"index": stack.position(units, i) if group == stack.GARRISON else "–", "group": group,
                              "relation": relation, "union": union,
                              "armyId": one.id, "historical": one.stale and not in_session, "player": one.who,
+                             "speedWarning": one.slot.warning if one.slot else "",
+                             "speedText": one.slot.speed_text if one.slot else "",
                              "units": "/".join(one.unit_slots), "match": info["basis"],
                              "deadline": one.draw_until or (one.arrive if group in (stack.INCOMING, stack.OUTGOING) else 0),
                              "arrival": watcher.clock(one.draw_until or one.arrive), "reside": watcher.clock(one.order_time),
@@ -336,7 +350,7 @@ class Dashboard:
                     result = {"error": "请先保存我方队伍"}
                 else:
                     try:
-                        opts = sim.Options(runs=self.auto_runs, troops="actual", jobs=1)
+                        opts = sim.Options(runs=self.auto_runs, troops="full", jobs=1)
                         entries = sim.prepare_batch(self.mine, (enemy, row["player"], notes), opts,
                                                     self.tables, self.db, self.db.point_fixes())
                     except Exception as exc:
@@ -469,42 +483,62 @@ class Dashboard:
             raise ValueError("战报中没有对应阵容")
         return enemy
 
-    def my_lineups(self):
-        """战报库每组取最近一战。按战报原站位建草稿，不能用排序后的 lineup_key 排将。"""
+    def my_lineups(self, all_teams=None):
         if not self.player:
             return []
-        drafts = []
-        saved = {t["name"].casefold() for t in self.book.configured}
-        for row in self.db.team_rows(self.player):
-            battle, side = row["battle_id"], row["side"]
-            report = self.db.report(battle)
-            if not report or report.get(f"{side}_name") != self.player:
-                continue
-            heroes = report["sides"].get(side) or []
-            if not self.tables.playable(heroes):
-                continue
-            base = "·".join(h["name"] for h in heroes)
-            name, number = base, 2
-            while name.casefold() in saved:
-                name = f"{base}（{number}）"
-                number += 1
-            team, notes = self.book.archive(heroes, name, self.player)
-            teams.apply_levels(team, self.levels)
-            for slot in team["slots"]:
-                slot.pop("troops", None)
-            role = "攻方" if side == "attack" else "守方"
-            team["source"] = {"battle": battle, "side": side, "player": self.player,
-                              "note": f"来自 {self.player} 的战报 {battle}（{role}）"}
-            drafts.append({"team": team, "times": row["times"], "lastAt": row["last_at"],
-                           "saved": [t["name"] for t in self.book.matching_teams(team["slots"])],
-                           "notes": notes + validate.validate_team(team, self.tables).lines()})
-        return drafts
+        # 离线重放仍允许手选草稿，不参与自动提示或同步。
+        reports = self.personal or team_sync.PersonalReports(self.db, self.tables, self.player, self.mine)
+        return reports.drafts(self.book, teams.load_all() if all_teams is None else all_teams)
+
+    def candidate(self, token, status="pending"):
+        if self.personal:
+            for row in self.my_lineups():
+                if row["token"] == token and row["status"] == status:
+                    return row
+        raise ValueError("角色、战报或队伍已变化，请重新查看待确认队伍")
+
+    def save(self, data):
+        team, original = data["team"], data.get("original")
+        if not isinstance(team, dict):
+            raise ValueError("请选择三名武将")
+        if "player" in data and data["player"] != self.player:
+            raise ValueError("角色已切换，请重新打开队伍")
+        if data.get("candidate") is not None:
+            row = self.candidate(data["candidate"])
+            if original or team_sync.identity(team) != team_sync.identity(row["team"]):
+                raise ValueError("待确认队伍的三将已改变，请通过手动新建保存其他阵容")
+            team["source"] = row["team"]["source"]
+        if original:
+            old = teams.load(original)
+            if old and not team_sync.belongs(old, self.player):
+                raise ValueError("请切换到这支队伍所属的角色后再编辑")
+            if old and "reportSync" in data and data["reportSync"] != old.get("reportSync"):
+                raise ValueError("编辑期间收到了新战报，请重新打开队伍，核对最新配置后再保存")
+        team.pop("reportSync", None)
+        team.pop("owner", None)
+        if self.personal and self.player:
+            team["owner"] = self.player
+            obs = self.personal.latest.get(team_sync.identity(team))
+            if obs:
+                # 记录保存时已知的战报，重启或重复入库不能冲掉刚刚手动调整的配置。
+                team["reportSync"] = obs.version
+        multiple = original and team_sync.identity(team) in team_sync.multiple_keys(self.mine)
+        synced = not multiple and teams.apply_levels(team, self.levels)
+        result = save_team(team, original, self.tables)
+        if synced:
+            result["warnings"].append("已按本人最新战报同步武将等级")
+        self.mine = self.book.configured = self.current_teams()
+        self.trait_revision += 1
+        self.team_revision += 1
+        self.reset_suggestions()
+        self.describe(refresh_all=True)
+        return result
 
     def measure(self, data):
         if self.future:
             raise ValueError("上次模拟还在进行")
         mine = [teams.load(name) for name in data["names"]]
-        if not mine or not all(mine):
+        if not mine or not all(t and team_sync.belongs(t, self.player) for t in mine):
             raise ValueError("请先保存并选中我方队伍")
         runs = checked_runs(data["runs"])
         live = data["mode"] == "fight"
@@ -515,7 +549,9 @@ class Dashboard:
             if name in edits:
                 check_team(edits[name], self.tables)
                 mine[i] = dict(edits[name], name=name + "（临时）")
-        opts = sim.Options(runs=runs, troops="actual" if live else str(data["troops"]), jobs=1 if live else 0)
+        mine_strength = "full" if live else sim.checked_troops(data.get("troops", "full"))
+        enemy_strength = "full" if live else sim.checked_troops(data.get("enemyTroops", mine_strength))
+        opts = sim.Options(runs=runs, troops=mine_strength, enemy_troops=enemy_strength, jobs=1 if live else 0)
         defending = None
         if live:
             block = self.blocks.get(data.get("wid", self.click.wid if self.click else None))
@@ -574,7 +610,9 @@ class Dashboard:
                                             self.tables, self.db, self.db.point_fixes())
             batches.append((target.label, target.notes, entries))
         self.job_progress = queue.SimpleQueue()
-        self.job = {"label": label, "runs": runs, "at": time.time(), "field": defending is not None,
+        left, right = ("满编" if n == "full" else f"{n} 兵" for n in (mine_strength, enemy_strength))
+        strength = "双方满编" if left == right == "满编" else f"我方 {left} · 对方 {right}"
+        self.job = {"label": f"{label} · {strength}", "runs": runs, "at": time.time(), "field": defending is not None,
                     "done": 0, "total": sum("payload" in e for _, _, entries in batches for e in entries)}
         self.future = self.pool.submit(calculate, batches, opts, defending, progress=self.job_progress)
 
@@ -591,7 +629,7 @@ class Dashboard:
                 self.stats = self.db.stats()
                 self.stats_at = now
             return {"player": self.player, "levelErrors": self.level_errors, "autoRuns": self.auto_runs, "active": bool(self.capture), "error": self.problem, "tile": self.tile,
-                    "revision": self.revision, "traitRevision": self.trait_revision,
+                    "revision": self.revision, "traitRevision": self.trait_revision, "teamRevision": self.team_revision,
                     "tiles": ([b.tile for b in reversed(self.blocks.values())]
                               if data.get("revision") != self.revision else None),
                     "pending": bool(self.track.click), "stats": self.stats, "job": self.job,
@@ -604,6 +642,7 @@ class Dashboard:
         if action == "catalog":
             t = self.tables
             return {"captureMissing": self.capture_missing, "simulationOnly": self.simulation_only,
+                    "mainNames": {s["id"]: s["name"] for s in t.main_skills},
                     "search": {x["name"]: search_key(x["name"]) for x in (*t.heroes, *t.skills)},
                     "heroes": t.heroes, "skills": t.skills, "troops": t.troops, "traits": t.troop_traits,
                     "treasures": t.treasures, "affixes": {
@@ -612,12 +651,27 @@ class Dashboard:
                     "history": [f"{x['time']} · ({x['x']},{x['y']})" for x, *_ in self.history]}
         if action == "my-lineups":
             return {"player": self.player, "lineups": self.my_lineups()}
+        if action == "lineup-decision":
+            choice = data.get("choice")
+            row = self.candidate(data.get("token"), "ignored" if choice == "restore" else "pending")
+            if choice == "confirm":
+                return self.save({"team": row["team"]})
+            self.personal.decide(row["token"], choice)
+            self.team_revision += 1
+            return {}
         if action == "lists":
             cache = self.db.point_fixes()
+            all_teams = teams.load_all()
+            mine = [t for t in all_teams if team_sync.belongs(t, self.player)]
+            multiple = team_sync.multiple_keys(mine)
             return {"player": self.player, "levels": self.levels,
+                    "teamRevision": self.team_revision,
+                    "variantTeams": [t["name"] for t in mine if team_sync.identity(t) in multiple],
+                    "candidates": [r for r in self.my_lineups(all_teams) if r["status"] in ("pending", "ignored")]
+                                  if self.personal else [],
                     "pointStats": {h["id"]: points.automatic_stat(h, cache)[0] for h in self.tables.heroes},
                     "teams": [{k: v for k, v in team.items() if not k.startswith("_")}
-                              for team in teams.load_all()], "reports": self.db.team_rows()}
+                              for team in mine], "reports": self.db.team_rows()}
         if action == "read":
             return self.ingest()
         if action == "auto-runs":
@@ -636,17 +690,7 @@ class Dashboard:
         if action == "check-team":
             return {"warnings": check_team(data["team"], self.tables)}
         if action == "save":
-            # 编辑期间也可能收到新战报，保存时以服务端最近等级为准。
-            synced = teams.apply_levels(data["team"], self.levels)
-            result = save_team(data["team"], data.get("original"), self.tables)
-            if synced:
-                result["warnings"].append("已按本人最新战报同步武将等级")
-            self.mine = teams.load_all()
-            self.book.configured = self.mine
-            self.trait_revision += 1
-            self.reset_suggestions()
-            self.describe(refresh_all=True)
-            return result
+            return self.save(data)
         if action == "player":
             name = str(data.get("name") or "").strip()
             if not name or len(name) > 64:

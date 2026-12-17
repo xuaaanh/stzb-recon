@@ -158,6 +158,7 @@ class AssessTest(unittest.TestCase):
                             "--runs", "20")
         self.assertEqual(code, 0, out)
         self.assertIn("对手 驻守#0 测试丨角色甲·战报6274068", out)
+        self.assertIn("兵力 满编 10100/9100/9100", out)
         self.assertIn("胜率", out)
         self.assertIn("尚未观测到驻守部队", out)          # 第三次点击一块空地
         self.assertIn("（上次见到）", out)                 # 第四次点击回落库里

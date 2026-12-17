@@ -62,8 +62,10 @@ class Matchups:
                 continue
             n = len(sample)
             win = sum(g[0] == 1 for g in sample)
+            loss = sum(g[0] == -1 for g in sample)
             own = sum(g[1] for g in sample)
             enemy = sum(g[2] for g in sample)
-            exact.append(dict(mine=team["name"], runs=n, winRate=win/n, ownDead=own,
+            exact.append(dict(mine=team["name"], runs=n, winRate=win/n, win=win, loss=loss,
+                              draw=n-win-loss, ownDead=own,
                               enemyDead=enemy, exchange=backtest.ratio(enemy, own)))
         return {"exact": rank(exact), "missing": missing}

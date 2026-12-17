@@ -5,13 +5,13 @@ const token=document.querySelector("meta[name=session]").content;
 let catalog,lists,state,page="field",stamp="",jobStamp="",draft,original="",custom,editEnemy=false,stopped=false,timer;
 // 草稿只留在当前标签页。敌我分开，同名队伍打镜像时也可以独立调整。
 const myEdits=new Map(),enemyEdits=new Map();
-let editingSim=null,previewTeam=null,fieldReport=null;
+let editingSim=null,previewTeam=null,fieldReport=null,editingCandidate=null,editingPlayer="";
 const enemyKey=()=>JSON.stringify([$("source").value,$("source").value==="custom"?"":$("opponent").value]);
 const positions=["大营","中军","前锋"],stats=["attack","defense","strategy","speed"];
 const statNames={attack:"攻击",defense:"防御",strategy:"谋略",speed:"速度"};
 const lookup=(items,id)=>items.find(x=>String(x.id)===String(id));
 const hero=id=>lookup(catalog.heroes,id);
-const skill=s=>lookup(catalog.skills,s.id)?.name||s.name||s.id;
+const skill=s=>lookup(catalog.skills,s.id)?.name||s.name||catalog.mainNames[s.id]||s.id;
 function affixLabel(a){
  const unit=({percent:"%",point:"点",round:"回合",count:"次"})[a.unit||catalog.affixes[a.name]?.unit]||"";
  const effect=a.value==null?"待核":a.value+unit;
@@ -57,6 +57,7 @@ act("theme",()=>{
  try{localStorage.setItem(themeKey,document.documentElement.dataset.theme)}catch{}
 });
 function traitText(s){
+ if(s.traitSource==="本人配置未匹配")return "特性未指定";
  const value=s.traits?.join("、")||(s.traitSource==="武将预设"?"不带特性":"");
  return [value,s.traitSource].filter(Boolean).join(" · ")||"特性未指定";
 }
@@ -139,7 +140,8 @@ function pointPreview(h,level,redness,add,pointStat){
 function trio(team){
  return '<div class="trio">'+team.slots.map((slot,i)=>{
  const h=hero(slot.heroId);
- const text=[h?.mainSkillName||"主战法未知",...(slot.skills||[]).map(skill)].join(" / ");
+ const text=[(h?.mainSkillName||"主战法未知")+" Lv."+(slot.mainSkillLevel??10),
+  ...(slot.skills||[]).map(s=>skill(s)+" Lv."+(s.level??10))].join(" / ");
  const {note}=pointPreview(h,slot.level,slot.redness,slot.add,slot.pointStat);
  const manual=stats.filter(k=>slot.add?.[k]).map(k=>statNames[k]+" +"+slot.add[k]).join(" ");
  const add=[manual,note].filter(Boolean).join(" · ")||"无可分配点数";
@@ -168,7 +170,7 @@ function go(next){
  });
  $("compute").hidden=!["field","sim"].includes(page);
  $("measure").textContent=page==="field"?"测算最新地块驻守":"开始模拟";
- $("rule").textContent=page==="field"?"批量测算最新地块的驻守，排除盟友与本人。我方满编，对方用匹配战报的兵力。":"面和心阋按等级计算，其余战法默认满级。余点按指定方向分配，未指定时按武将缓存或推荐值补齐。";
+ $("rule").textContent=page==="field"?"批量测算最新地块的驻守，排除盟友与本人。双方按等级和红度满编，平局不计胜。":"胜率 = 胜场 ÷ 总场次，平局不计胜。面和心阋按等级计算，其余战法默认满级。余点按指定方向分配，未指定时按武将缓存或推荐值补齐。";
  renderChoices();
  if(page==="sim")preview();
 }
@@ -190,7 +192,8 @@ function renderLists(){
  const count=lists.reports.filter(r=>r.player===lists.player).length;
  $("teamPlayer").textContent=lists.player?"我的角色 · "+lists.player:"设置我的角色";
  $("teamHint").textContent=!lists.player?"设置角色后可从本人战报新建队伍":count?
-  "新建可选 "+count+" 支战报阵容 · 武将等级随本人战报同步":"暂无本人完整阵容，请核对角色名并同步战报";
+  "同三将随本人战报更新 · 有多套配置时只更新站位和战法一致的队伍":"暂无本人完整阵容，请核对角色名并同步战报";
+ renderCandidates();
  if($("edit").open&&!editEnemy&&!editingSim){
   for(const level of $("fields").querySelectorAll('[data-k="level"]'))level.dispatchEvent(new Event("input",{bubbles:true}));
  }
@@ -199,7 +202,11 @@ function renderLists(){
  renderChoices();
  library();opponents();
 }
-async function refresh(){lists=await api("lists");renderLists()}
+async function refresh(){
+ const next=await api("lists");
+ if(lists&&lists.player!==next.player){myEdits.clear();enemyEdits.clear()}
+ lists=next;renderLists();
+}
 function library(){
  const q=$("search").value.trim().toLowerCase();
  $("libraryRows").innerHTML=lists.reports.map((r,i)=>{
@@ -256,25 +263,26 @@ const groupLabels={"驻守":"驻守","平局":"平局","待命":"停留","来袭
 const groupStyles={"驻守":"guard","平局":"incoming","待命":"idle","来袭":"incoming","出发":"outgoing"};
 let filter="全部",lastTile;
 const win=x=>(100*x.winRate).toFixed(1)+"%";
+const outcomes=x=>[x.win,x.loss,x.draw].join(" / ");
 const ratio=x=>x.exchange==null?(x.enemyDead?"我方零损":"—"):x.exchange.toFixed(2);
 const friendly=r=>r.relation==="盟友"||r.relation==="本人";
 function pick(title,x,fallback,progress=""){
  return '<span class="pick"><small>'+title+(progress?' · '+progress:'')+'</small>'+
-  (x?'<b>'+esc(x.mine)+'</b><small>'+x.runs+' 场 · 胜率 '+win(x)+' · 战损比 '+ratio(x)+'</small>':'<span>'+fallback+'</span>')+'</span>';
+  (x?'<b>'+esc(x.mine)+'</b><small>'+x.runs+' 场 · '+x.win+' 胜 / '+x.loss+' 负 / '+x.draw+' 平</small><small>胜率 '+win(x)+' · 战损比 '+ratio(x)+'</small>':'<span>'+fallback+'</span>')+'</span>';
 }
 function advice(r){
  if(friendly(r)||!r.battle)return '<span class="noPick">'+(friendly(r)?"友方不参与推荐":esc(r.basis||"未匹配到阵容"))+'</span>';
  const m=r.monte,reason=m?.error?.includes("缺战法")?"缺战法":"无法测算",progress=m?.total?m.done+'/'+m.total+' 队':'';
  return pick("历史推荐",r.record?.exact?.[0],r.record?"暂无匹配对局":"统计中…")+
-  pick("蒙特卡洛",m?.rows?.[0],r.needsTraits?'<span class="pending">展开选择兵种特性</span>':m?.total?"正在测算…":m?reason+" · 展开查看":'等待测算',progress);
+  pick("蒙特卡洛 · 双方满编",m?.rows?.[0],r.needsTraits?'<span class="pending">展开选择兵种特性</span>':m?.total?"正在测算…":m?reason+" · 展开查看":'等待测算',progress);
 }
 function scores(r){
  if(friendly(r)||!r.battle)return "";
  const more=(title,rows)=>!rows?.length?"":'<div class="breakdown"><h4>'+title+'</h4><div class="scroll"><table>'+
-  '<thead><tr><th>我方队伍</th><th>场数</th><th>胜率</th><th>战损比</th></tr></thead><tbody>'+
-  rows.map(x=>'<tr><td>'+esc(x.mine)+'</td><td>'+x.runs+'</td><td>'+win(x)+'</td><td>'+ratio(x)+'</td></tr>').join("")+'</tbody></table></div></div>';
+  '<thead><tr><th>我方队伍</th><th>场数</th><th>胜 / 负 / 平</th><th>胜率</th><th>战损比</th></tr></thead><tbody>'+
+  rows.map(x=>'<tr><td>'+esc(x.mine)+'</td><td>'+x.runs+'</td><td>'+outcomes(x)+'</td><td>'+win(x)+'</td><td>'+ratio(x)+'</td></tr>').join("")+'</tbody></table></div></div>';
  return '<div class="breakdowns">'+more("同阵容交手战绩",r.record?.exact)+
-  more("模拟结果 · "+(r.group==="来袭"?"我方防守":"我方进攻"),r.monte?.rows)+'</div>'+
+  more("模拟结果 · "+(r.group==="来袭"?"我方防守":"我方进攻")+" · 双方满编",r.monte?.rows)+'</div>'+
   (r.record?.missing?.length?'<p>暂无匹配对局　'+esc(r.record.missing.join("、"))+'</p>':"")+
   (r.monte?.error?'<p class="warn">'+esc(r.monte.error)+'</p>':"");
 }
@@ -299,19 +307,20 @@ function armyCard(r,t){
  const time=r.group==="平局"?"再战 "+r.arrival:r.group==="驻守"?"驻守 "+r.reside:"到达 "+r.arrival;
  const red=i=>r.redSource[i]==="假设"?"红度未知":(r.red[i]??"?")+" 红"+(r.redSource[i]==="兵力"?"*":"");
  const team=members.length?members.map((h,i)=>'<span>'+esc(h.name)+' <em>'+esc(red(i))+'</em></span>').join(""):esc(r.units||"阵容未知");
- const hint=r.match==="兵种全对"?"同兵种推测":r.match?.endsWith("推测")?r.match:"";
+ const hint=r.match==="兵种全对"?"同兵种推测":r.match?.endsWith("推测")||r.match?.startsWith("部队 ID")?r.match:"";
+ const warning=r.speedWarning?'<em title="'+esc(r.speedWarning)+'">速度变化，阵容待核对</em>':"";
  const formation=!members.length?"":'<div class="formation">'+members.map((h,i)=>
   '<div><div class="member"><small>'+positions[i]+'</small><strong>'+esc(h.name)+(h.level?' Lv.'+esc(h.level):'')+'</strong><span>'+esc(red(i))+'</span></div>'+
   '<p>'+esc(h.skills?.replaceAll("/"," / ")||"战法未知")+'</p><small>'+esc(h.unit||"兵种未知")+' · '+esc(traitText(h))+'</small><br>'+
-  '<small>宝物 · '+esc(h.gear==="—"?"无":h.gear||"未知")+' · 红度来源 '+esc(r.redSource[i])+'</small></div>').join("")+'</div>';
+  '<small>战报宝物 · '+esc(h.gear==="—"?"无":h.gear||"未知")+' · 红度来源 '+esc(r.redSource[i])+'</small></div>').join("")+'</div>';
  const order=r.group==="驻守"?" "+esc(r.index):"";
  const badge=(r.historical?"上次 · ":"")+groupLabels[r.group]+order;
- const meta=[r.relation,r.union,"部队 "+r.armyId,r.units,r.basis,r.battle?"战报 "+r.battle+" · "+r.owner+" · "+r.troops+" 兵":"阵容未知",time,r.timeSource,r.source].filter(Boolean);
+ const meta=[r.relation,r.union,"部队 "+r.armyId,r.units,r.speedText,r.basis,r.battle?"战报 "+r.battle+" · "+r.owner+" · 战报兵力 "+r.troops:"阵容未知",time,r.timeSource,r.source].filter(Boolean);
  return '<details class="squad '+groupStyles[r.group]+'" data-key="'+esc(t.wid+"-"+r.armyId)+'">'+
   '<summary><span class="who"><b>'+esc(r.player)+'</b><small>'+badge+
   (state.active&&r.deadline?' <b data-deadline="'+esc(r.deadline)+'"></b>':"")+'</small></span>'+
-  '<span class="lineup">'+team+(hint?' <small>'+esc(hint)+'</small>':"")+'</span>'+advice(r)+'<span class="expand" aria-hidden="true">⌄</span></summary>'+
-  '<div class="more">'+formation+'<p>'+esc(meta.join(" · "))+'</p>'+scores(r)+'<div class="bar">'+action+'</div></div></details>';
+  '<span class="lineup">'+team+warning+(hint?' <small>'+esc(hint)+'</small>':"")+'</span>'+advice(r)+'<span class="expand" aria-hidden="true">⌄</span></summary>'+
+  '<div class="more">'+(warning?'<p class="warn">'+esc(r.speedWarning)+'</p>':"")+formation+'<p>'+esc(meta.join(" · "))+'</p>'+scores(r)+'<div class="bar">'+action+'</div></div></details>';
 }
 function tileCard(t,first,rows){
  const visible=rows.filter(r=>filter==="全部"||(r.historical?"上次记录":groupLabels[r.group])===filter);
@@ -375,7 +384,7 @@ function showJob(j){
  const extra=j.field?"<th>平均净损 · 我 / 敌</th><th>交换比</th>":"";
  const losses=r=>j.field?"<td>"+Math.round(r.ownDead)+" / "+Math.round(r.enemyDead)+"</td><td><b>"+(r.exchange==null?"—":r.exchange.toFixed(2))+"</b></td>":"";
  const label=esc(j.label)+" · 每组 "+j.runs+" 场";
- $("result").innerHTML='<div class="card"><h2>'+label+'</h2><p>'+(j.field?"保留平局，交换比按双方扣除伤兵后的净损合计计算。":"")+'战报词条按档表推定，存疑档位请以游戏内效果为准。双方已配置的兵种特性均参与模拟。战报特性来源可展开下方校验提示查看。</p>'+(j.error?'<div class="warn">'+esc(j.error)+'</div>':!j.result?'<p>正在模拟'+(j.total?' · 已完成 '+j.done+' / '+j.total+' 组':'')+'，可继续点击地图…</p>':j.result.map(t=>'<h3>'+esc(t.label)+'</h3><div class="scroll"><table><thead><tr><th>我方</th><th>胜率</th><th>胜 / 负 / 平</th>'+extra+'<th>兵力优势</th><th>回合</th></tr></thead><tbody>'+t.rows.map(r=>'<tr><td>'+esc(r.mine)+'</td>'+(r.error?'<td colspan="'+(j.field?7:5)+'" class="warn">'+esc(r.error)+'</td>':'<td><b>'+(100*r.winRate).toFixed(1)+'%</b> ±'+(100*r.halfWidth).toFixed(1)+'%</td><td>'+[r.win,r.loss,r.draw].join(" / ")+'</td>'+losses(r)+'<td>'+r.troopAdvantage.toFixed(2)+'</td><td>'+r.avgRounds.toFixed(2)+'</td>')+'</tr>').join("")+'</tbody></table></div><details><summary>查看兵力、加点和校验提示</summary><pre>'+esc([...t.notes,...t.details].join("\n"))+'</pre></details>').join(""))+'</div>';
+ $("result").innerHTML='<div class="card"><h2>'+label+'</h2><p>'+"胜率 = 胜场 ÷ 总场次，平局不计胜。"+(j.field?"交换比按双方扣除伤兵后的净损合计计算。":"")+'战报词条按档表推定，存疑档位请以游戏内效果为准。双方已配置的兵种特性均参与模拟。战报特性来源可展开下方校验提示查看。</p>'+(j.error?'<div class="warn">'+esc(j.error)+'</div>':!j.result?'<p>正在模拟'+(j.total?' · 已完成 '+j.done+' / '+j.total+' 组':'')+'，可继续点击地图…</p>':j.result.map(t=>'<h3>'+esc(t.label)+'</h3><div class="scroll"><table><thead><tr><th>我方</th><th>胜率</th><th>胜 / 负 / 平</th>'+extra+'<th>兵力优势</th><th>回合</th></tr></thead><tbody>'+t.rows.map(r=>'<tr><td>'+esc(r.mine)+'</td>'+(r.error?'<td colspan="'+(j.field?7:5)+'" class="warn">'+esc(r.error)+'</td>':'<td><b>'+win(r)+'</b> ±'+(100*r.halfWidth).toFixed(1)+'%</td><td>'+outcomes(r)+'</td>'+losses(r)+'<td>'+r.troopAdvantage.toFixed(2)+'</td><td>'+r.avgRounds.toFixed(2)+'</td>')+'</tr>').join("")+'</tbody></table></div><details><summary>查看兵力、加点和校验提示</summary><pre>'+esc([...t.notes,...t.details].join("\n"))+'</pre></details>').join(""))+'</div>';
 }
 $("autoForm").onsubmit=async e=>{
  e.preventDefault();
@@ -454,7 +463,7 @@ async function poll(){
   const adapter=state.adapter?state.adapter+" · ":"";
   $("lamp").textContent=catalog.history.length?"离线重放":active?adapter+(state.frames?"已接收 "+state.frames+" 帧":"等待游戏数据"):"监听已关";
   $("lamp").classList.toggle("on",active);
-  const problems=[state.error,state.levelErrors?.length?"以下队伍未能同步等级，请检查文件："+state.levelErrors.join("、"):""].filter(Boolean);
+  const problems=[state.error,state.levelErrors?.length?"以下队伍未能同步，请检查文件："+state.levelErrors.join("、"):""].filter(Boolean);
   $("error").hidden=!problems.length;$("error").textContent=problems.join("\n");
   $("start").classList.toggle("primary",!active);
   $("start").textContent=active?"停止监听":"开始监听";
@@ -464,8 +473,9 @@ async function poll(){
   if(next!==jobStamp){showJob(state.job);labelColumns($("result"));jobStamp=next}
   $("measure").disabled=!!(state.job.at&&!state.job.result&&!state.job.error);
   $("summary").textContent=$("counts").textContent=s.reports+" 份战报  ·  "+s.players+" 名玩家  ·  "+s.teams+" 支历史队伍";
-  if(lists.player!==state.player||prev&&prev.stats.reports!==s.reports)await refresh();
+  if(lists.player!==state.player||lists.teamRevision!==state.teamRevision||prev&&prev.stats.reports!==s.reports)await refresh();
   else if(prev&&prev.traitRevision!==state.traitRevision&&page==="sim")preview();
+  if(initialized)promptCandidates();
   if(state.update){
    showUpdate(state.update);
    if(!updateAcknowledged){await api("update-ready");updateAcknowledged=true}
@@ -516,6 +526,91 @@ function enableSearch(select,items,label){
  select.parentElement.before(wrapper);
  wrapper.append(input,results,select.parentElement);
 }
+let candidateMode="pending";
+const prompted=new Set();
+const candidates=mode=>lists.candidates.filter(r=>r.status===mode);
+function promptCandidates(){
+ if(document.querySelector("dialog[open]"))return;
+ if(candidates("pending").some(r=>!prompted.has(JSON.stringify(r.token))))showCandidates("pending");
+}
+function showCandidates(mode){
+ candidateMode=mode;
+ $("candidateError").textContent="";
+ renderCandidateRows();
+ if(!$("candidateDialog").open)$("candidateDialog").showModal();
+ $("candidateDialog").scrollTop=0;
+}
+function renderCandidates(){
+ const count=candidates("pending").length,ignored=candidates("ignored").length;
+ $("pendingCount").hidden=$("pendingTeams").hidden=!count;
+ $("pendingCount").textContent=count;
+ $("pendingTeams").textContent="待确认 · "+count;
+ $("ignoredTeams").hidden=!ignored;
+ $("ignoredTeams").textContent="已忽略 · "+ignored;
+ if($("candidateDialog").open){
+  if(!candidates(candidateMode).length)$("candidateDialog").close();
+  else renderCandidateRows();
+ }
+}
+function renderCandidateRows(){
+ const ignored=candidateMode==="ignored",rows=candidates(candidateMode),box=$("candidateRows");
+ const checked=new Set([...box.querySelectorAll("input:checked")].map(el=>el.value));
+ $("candidateTitle").textContent=lists.player+(ignored?" · 已忽略":" · 发现新队伍")+"（"+rows.length+"）";
+ $("closeCandidates").textContent=ignored?"关闭":"稍后处理";
+ $("candidateHint").textContent=ignored?"同三将换站位或兵种也不会提示。恢复后可重新确认建队。":
+  "确认后保存到「我的队伍」，后续随本人战报更新。选「不建队」会在下次有新战报时再问，勾选「忽略此队」后不再提示。";
+ box.replaceChildren();
+ for(const r of rows){
+  const article=document.createElement("article"),key=JSON.stringify(r.token),source=r.team.source;
+  const date=r.lastAt?new Date(r.lastAt*1000).toLocaleDateString("zh-CN",{timeZone:"Asia/Shanghai"})+" · ":"";
+  article.innerHTML='<div class="bar"><h3>'+esc(r.team.name)+'</h3><small class="right">'+date+
+   (source.side==="attack"?"攻方":"守方")+' · 战报 '+esc(source.battle)+' · 共 '+r.times+' 次</small></div>'+trio(r.team);
+  if(ignored){
+   article.innerHTML+='<div class="bar"><button class="right" data-choice="restore">恢复提示</button></div>';
+  }else{
+   prompted.add(key);
+   const notes=r.notes.filter(n=>!n.startsWith("兵种特性 · "));
+   if(notes.length)article.innerHTML+='<details><summary>查看战报提示（'+notes.length+'）</summary>'+esc(notes.join("\n"))+'</details>';
+   article.innerHTML+='<div class="bar"><label><input type="checkbox">忽略此队</label><button data-choice="skip">不建队</button>'+
+    '<div class="right"><button data-choice="edit">编辑后建队</button><button class="primary" data-choice="confirm">确认建队</button></div></div>';
+   const check=article.querySelector("input");
+   check.value=JSON.stringify(r.token.slice(0,2));check.checked=checked.has(check.value);
+   check.onchange=()=>{
+    article.querySelector('[data-choice="skip"]').textContent=check.checked?"不建队并忽略":"不建队";
+    for(const b of article.querySelectorAll(".right button"))b.disabled=check.checked;
+   };
+   check.onchange();
+  }
+  article.onclick=async e=>{
+   let choice=e.target.dataset.choice;
+   if(!choice)return;
+   if(choice==="edit"){
+    $("candidateDialog").close();
+    editor(r.team,false,false,null,r.token);
+    editNote([source.note,...r.notes].join("\n"));
+    return;
+   }
+   if(choice==="skip"&&article.querySelector("input").checked)choice="ignore";
+   article.inert=true;
+   $("candidateError").textContent="";
+   try{
+    const result=await api("lineup-decision",{token:r.token,choice});
+    if(choice==="restore")prompted.delete(key);
+    await refresh();
+    if(choice==="restore")showCandidates("pending");
+    if(result.name)notify([result.name+" 已建队",...result.warnings].join("\n"));
+   }catch(err){
+    article.inert=false;
+    $("candidateError").textContent=err.message;
+    $("candidateDialog").scrollTop=0;
+   }
+  };
+  box.append(article);
+ }
+}
+act("pendingTeams",()=>showCandidates("pending"));
+act("ignoredTeams",()=>showCandidates("ignored"));
+act("closeCandidates",()=>$("candidateDialog").close());
 async function newTeam(){
  if(!lists.player)return editor();
  const {player,lineups}=await api("my-lineups");
@@ -528,7 +623,7 @@ async function newTeam(){
   const names=team.slots.map(s=>esc(hero(s.heroId).name)+" <small>Lv."+esc(s.level)+"</small>").join("　");
   row.innerHTML='<b>'+names+'</b><span>'+team.slots.map(s=>esc(s.secondaryTroop||"基础兵种")).join(" / ")+'</span>'+
    '<small>'+date+(source.side==="attack"?"攻方":"守方")+' · 战报 '+esc(source.battle)+' · 共 '+times+' 次</small>'+
-   (saved.length?'<small class="saved">同将同位同兵种 · 已保存为 '+esc(saved.join("、"))+'</small>':"");
+   (saved.length?'<small class="saved">同三将已保存为 '+esc(saved.join("、"))+'</small>':"");
   row.onclick=()=>{
    $("lineups").close();
    editor(team);
@@ -545,17 +640,19 @@ function editNote(text,error=false){
  $("editNote").classList.toggle("warn",error);
  $("editNote").textContent=text;
 }
-function editor(team,enemy=false,editing=false,temporary=null){
+function editor(team,enemy=false,editing=false,temporary=null,candidate=null){
  editEnemy=enemy;
  editingSim=temporary;
+ editingCandidate=candidate;
+ editingPlayer=lists.player;
  original=editing?team.name:"";
  draft=structuredClone(team||{name:enemy?"自定义对手":"",morale:120,slots:positions.map(()=>({level:40,redness:0,skills:[],mainSkillLevel:10}))});
  $("teamName").value=draft.name||"";
  $("morale").value=draft.morale??120;
  $("editTitle").textContent=enemy?"自定义对手":editing?"编辑队伍":"新建队伍";
- $("save").textContent=enemy?"使用此对手":"保存队伍";
+ $("save").textContent=enemy?"使用此对手":candidate?"确认建队":"保存队伍";
  $("teamName").readOnly=!!temporary;
- $("upload").parentElement.hidden=!!temporary;
+ $("upload").parentElement.hidden=!!temporary||!!candidate;
  $("editorHint").textContent="先保留手填点数，余点按所选方向加满。选「自动」沿用武将默认规则。"+(temporary?"仅用于本页模拟，不写入队伍或战报。":enemy?"":"改名保存为新队伍。");
  if(temporary){
   $("editTitle").textContent=enemy?"临时调整对手":"临时调整我方";
@@ -595,7 +692,7 @@ function editor(team,enemy=false,editing=false,temporary=null){
   el("hero").oninput=()=>{direction.value=directions.get(el("hero").value)||""};
   function budget(){
    const h=hero(el("hero").value);
-   const latest=!enemy&&!temporary&&lists.levels[h?.id];
+   const latest=!enemy&&!temporary&&!lists.variantTeams.includes(original)&&lists.levels[h?.id];
    const level=el("level");
    level.readOnly=!!latest;
    level.title=latest?"等级随本人最新战报同步，可在模拟页临时调整":"";
@@ -606,8 +703,8 @@ function editor(team,enemy=false,editing=false,temporary=null){
    const name=el("affix").value,d=catalog.affixes[name];
    const suffix=name==="惑言"?"次":({round:"回合",percent:"%",point:"点"})[d?.unit]||"";
    const a=draft.slots[i].treasure?.affix;
-   const original=a?.grade&&a.name===name&&draft.slots[i].treasure.treasureId===+el("gear").value?"原档 "+a.grade+" · "+a.mapping+"。":"";
-   el("gearNote").textContent=d?original+"请填实际效果（"+d.min+"~"+d.max+suffix+"）。"+(d.grades?"档表推定，从第 1 档起依次为 "+d.grades.join(" / ")+suffix:""):"";
+   const gearSource=a?.grade&&a.name===name&&draft.slots[i].treasure.treasureId===+el("gear").value?"原档 "+a.grade+" · "+a.mapping+"。":"";
+   el("gearNote").textContent=d?gearSource+"请填实际效果（"+d.min+"~"+d.max+suffix+"）。"+(d.grades?"档表推定，从第 1 档起依次为 "+d.grades.join(" / ")+suffix:""):"";
    const add=readAdd(f);
    const fallback=statNames[lists.pointStats[h?.id]];
    direction.options[0].textContent=fallback?"自动（"+fallback+"）":"自动";
@@ -661,7 +758,6 @@ function collect(){
   }else if(old.heroId===s.heroId&&old.secondaryTroop===s.secondaryTroop&&old.traits)s.traits=old.traits;
   if(old.treasure&&s.treasure&&old.treasure.treasureId===s.treasure.treasureId&&old.treasure.affix?.name===s.treasure.affix?.name&&old.treasure.affix?.value===s.treasure.affix?.value)
     s.treasure={...s.treasure,...old.treasure,level:s.treasure.level};
-  if((editEnemy||editingSim)&&old.troops&&old.heroId===s.heroId)s.troops=old.troops;
   team.slots.push(s);
  });
  if(draft.source)team.source=draft.source;
@@ -681,7 +777,7 @@ $("editor").onsubmit=async e=>{
    return;
   }
   if(editEnemy){custom=team;enemyEdits.delete(enemyKey());$("edit").close();preview();return}
-  const result=await api("save",{team,original});
+  const result=await api("save",{team,original,player:editingPlayer,candidate:editingCandidate,reportSync:draft.reportSync??null});
   $("edit").close();await refresh();notify([result.name+" 已保存",...result.warnings].join("\n"));
  }catch(err){editNote(err.message,true)}
 };
@@ -739,10 +835,11 @@ act("exit",async()=>{
  stopped=true;await api("exit");document.body.innerHTML='<main class="wrap lead"><h1>本机服务已退出</h1><p>重新双击启动网页即可打开。</p></main>';
 });
 async function setPlayer(){
- const name=prompt("请输入本人在战报中的角色名。已保存队伍的武将等级将随本人战报同步。",lists.player);
+ const name=prompt("请输入与战报完全一致的角色名。已有同三将队伍会同步站位、战法、等级等信息，新队伍需确认后保存。",lists.player);
  if(name===null)return;
  await api("player",{name});
  await refresh();
+ promptCandidates();
 }
 act("player",setPlayer);
 act("teamPlayer",setPlayer);
@@ -770,7 +867,7 @@ act("armies",async e=>{
   fieldReport={battle_id:Number(b.trial),side:b.side,player:"战场 · "+b.owner,lineup_key:b.lineup,fieldOpponent:true};
   $("source").value="archive";opponents();
   $("opponent").value=reportKey(fieldReport);
-  $("troops").value="actual";$("total").hidden=true;
+  $("troops").value="full";$("strengths").hidden=true;
   $("direction").value=b.group==="来袭"?"defend":"attack";
   go("sim");window.scrollTo(0,0);
  }
@@ -781,7 +878,14 @@ async function measure(target={}){
  if(!Number.isInteger(payload.runs)||payload.runs<1||payload.runs>2000)throw Error("请输入 1 到 2000 的整数场次");
  if(page==="field"){payload.mode="fight";payload.tile=state.tile?.id;Object.assign(payload,target)}
  else{
-  payload.mode="sim";payload.troops=$("troops").value==="total"?$("total").value:$("troops").value;
+  payload.mode="sim";
+  if($("troops").value==="total"){
+   for(const [key,id] of [["troops","total"],["enemyTroops","enemyTotal"]]){
+    const input=$(id);
+    if(!input.reportValidity())return;
+    payload[key]=input.value||"full";
+   }
+  }
   payload.direction=$("direction").value;
   payload.overrides=Object.fromEntries([...myEdits].filter(([name])=>payload.names.includes(name)));
   if(enemyEdits.has(enemyKey())){payload.team=enemyEdits.get(enemyKey());payload.editedEnemy=true}
@@ -809,7 +913,7 @@ act("libraryRows",async e=>{
  }
 });
 $("search").oninput=library;$("source").onchange=opponents;$("opponent").onchange=preview;
-$("troops").onchange=()=>{$("total").hidden=$("troops").value!=="total"};
+$("troops").onchange=()=>{$("strengths").hidden=$("troops").value!=="total"};
 document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>go(b.dataset.page));
 async function init(){
  catalog=await api("catalog");
@@ -822,6 +926,6 @@ async function init(){
  go(location.hash==="#review"?"review":catalog.simulationOnly?"sim":"field");
  await poll();
  if(catalog.captureMissing.length&&!state?.active)showSetup(catalog.captureMissing);
- initialized=true;showUpdate(state?.update);
+ initialized=true;promptCandidates();showUpdate(state?.update);
 }
 init().catch(e=>notify(e.message));

@@ -7,7 +7,7 @@
     3. 读 JSON    —— 与 `teams/*.json` 同构的队伍文件
 
 兵力口径（PLAN §4.8）：sim 默认**满编**（`等级/红度` → 引擎公式），
-`--troops actual` 用战报实际兵力，`--troops 27000` 按满编比例摊到三将。
+`--troops 27000` 按满编比例摊到三将，只有回测沿用战报实际兵力。
 
 校验（PLAN §4.5）：先过 `validate`（缺将/缺战法/缺宝物全量列出），再过桥；
 两层都只报错、不修正。同种子同结果；多支队伍时默认并行（每个进程一个桥，最多 4 个）。
@@ -45,7 +45,7 @@ class Options:
     teams_dir: Path | str | None = None
     runs: int = RUNS_DEFAULT
     seed: int = SEED_DEFAULT
-    #: `full` / `actual` / 数字；None = 按模式默认（sim 是满编）
+    #: 默认双方满编。actual 仅供回测内部使用。
     troops: str | None = None
     #: 并行进程数；0 = 自动（队伍数，最多 4）
     jobs: int = 0
@@ -54,6 +54,7 @@ class Options:
     enemy_side: str = "attack"
     as_json: bool = False
     list_only: bool = False
+    enemy_troops: str | None = None  # 未单独指定时沿用 troops
 
 
 # --------------------------------------------------------------------------
@@ -167,13 +168,21 @@ def _enemy(opts: Options, tables: profiles.Tables, store, ask, tell, allow_switc
 # 兵力口径
 # --------------------------------------------------------------------------
 
-def _troop_mode(opts: Options) -> tuple[str, int | None]:
-    raw = str(opts.troops or "full").strip().lower()
-    if raw in ("full", "actual"):
-        return raw, None
-    if raw.isdigit():
-        return "total", int(raw)
-    raise ValueError(f"--troops 只能是 full / actual / 正整数（收到 {opts.troops}）")
+def checked_troops(value) -> str:
+    """模拟界面与命令行共用。每将至少分到 1 兵。"""
+    raw = str(value).strip().lower()
+    if raw == "full":
+        return raw
+    if raw.isascii() and raw.isdigit() and int(raw) >= 3:
+        return str(int(raw))
+    raise ValueError("请选择满编或输入至少 3 兵的整数总兵力")
+
+
+def _troop_mode(value) -> tuple[str, int | None]:
+    if value == "actual":
+        return "actual", None
+    raw = checked_troops("full" if value is None else value)
+    return ("full", None) if raw == "full" else ("total", int(raw))
 
 
 def _short_troops(info: dict) -> str:
@@ -272,7 +281,8 @@ def prepare_batch(mine: list[dict], enemy: tuple[dict, str, list[str]],
                  "error": "\n".join(enemy_report.lines())} for team in mine]
 
     try:
-        mode, total = _troop_mode(opts)
+        mine_mode = _troop_mode(opts.troops)
+        enemy_mode = mine_mode if opts.enemy_troops is None else _troop_mode(opts.enemy_troops)
     except ValueError as exc:
         return [{"mine": team.get("name") or "?", "enemy": enemy_label, "error": str(exc)}
                 for team in mine]
@@ -301,8 +311,8 @@ def prepare_batch(mine: list[dict], enemy: tuple[dict, str, list[str]],
             team, tables, cache, save=store.set_point_fix,
             interactive=False, label=f"我方{name}·")
         try:
-            mine_team, mine_info = teams_module.apply_troops(mine_ready, mode, total)
-            enemy_final, enemy_info = teams_module.apply_troops(enemy_ready, mode, total)
+            mine_team, mine_info = teams_module.apply_troops(mine_ready, *mine_mode)
+            enemy_final, enemy_info = teams_module.apply_troops(enemy_ready, *enemy_mode)
         except ValueError as exc:
             entry["error"] = str(exc)
             continue
@@ -395,7 +405,8 @@ def report_lines(results: list[dict], seed: int, jobs: int = 1) -> list[str]:
     if jobs > 1:
         lines.append(f"  并行 {jobs} 个桥进程")
     lines.append(f"  场次 {first.get('runs')} · 种子 {seed}"
-                 " · 兵力 full=满编（引擎公式）/ actual=战报实际 / 数字=按满编比例摊"
+                 " · 胜率 = 胜场 ÷ 总场次，平局只计入总场次"
+                 " · 兵力 full=满编（引擎公式）/ 数字=按满编比例摊"
                  " · 保留手填加点，余点优先按队伍指定方向，未指定时依次按武将缓存、引擎预设、最高成长分配"
                  " · 引擎口径，仅供参考")
     return lines

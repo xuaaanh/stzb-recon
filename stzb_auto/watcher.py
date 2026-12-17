@@ -1,4 +1,4 @@
-"""点击驱动：`0x0015` 是「点了哪块地」，随后几秒里 `0x13A4` / `0x003C` 送来这块地上的部队。
+"""点击驱动：`0x0015` 是「点了哪块地」，地图部队可在点击前下发，也可随后增量更新。
 
 一个点击算「答完了」的判据（PLAN §3.6 实测：整条链约 3 秒）：
 
@@ -18,11 +18,12 @@
 
 from __future__ import annotations
 
+import heapq
 import json
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import stack
+from . import army_links, stack
 
 #: 客户端问「这块地上有什么」：body 是 [x, y]
 ASK_TILE = 0x0015
@@ -132,6 +133,7 @@ class Watcher:
         self.pending: list[stack.Army] = []
         self.latest: dict[int, stack.Army] = {}
         self.unit_history: dict[tuple[int, int], tuple[float, int | None, str]] = {}
+        self.links = army_links.Index()
         self.live_map = live_map
         self.blocks: dict[int, set[int]] = {}
         self.removed: dict[int, float] = {}
@@ -147,6 +149,9 @@ class Watcher:
                     return
                 self.last_request = (when, body)
                 self._open(when, body)
+            return
+        if mid in (0xA, 0x5C):
+            self.links.reports(body)
             return
         click = self.click
         if click is None and mid not in (MAP_ENTITIES, TILE_ENTITIES, ONE_ARMY):
@@ -213,15 +218,23 @@ class Watcher:
 
     def _entities(self, click: Click | None, body, when: float, mid: int) -> None:
         self._players(body, when)
-        if not (isinstance(body, list) and len(body) > 6 and isinstance(body[6], dict)):
+        if not isinstance(body, list):
             return
-        if self.live_map:
+        if self.live_map and len(body) > 6 and isinstance(body[6], dict):
             self._map_update(click, body, when, mid)
-        for army_id, row in body[6].items():
-            if isinstance(row, list) and row:
-                one = stack.from_compact(army_id, row, when)
-                one.source = f"0x{mid:04X}"
-                self._keep(click, one)
+        for one in self._map_armies(body, when, mid):
+            self._keep(click, one)
+        if self.links.events(body):
+            self.player_revision += 1
+
+    @staticmethod
+    def _map_armies(body, when, mid):
+        if len(body) > 6 and isinstance(body[6], dict):
+            for army_id, row in body[6].items():
+                if isinstance(row, list) and row:
+                    one = stack.from_compact(army_id, row, when)
+                    one.source = f"0x{mid:04X}"
+                    yield one
 
     def _players(self, body, when):
         # 地图玩家槽 1，玩家行 [12][2] 为同盟名，与地块归属无关。
@@ -253,6 +266,8 @@ class Watcher:
         if not one.id or not one.user:
             return
         key = one.user, one.id
+        if self.links.observe(one):
+            self.unit_history.pop(key, None)
         seen, reside, units = self.unit_history.get(key, (0, 0, ""))
         if one.seen_at < seen:
             return
@@ -262,25 +277,34 @@ class Watcher:
             one.prior_units_key = units
 
     def load_players(self, folder):
-        """复用旧地图的同盟和兵种线索，不把上次的部队当成本轮观测。"""
-        for mid in (MAP_ENTITIES, TILE_ENTITIES):
+        """按时间重建识别线索。历史帧不进入本轮视野、名单和位置。"""
+        def records_for(mid):
             path = Path(folder) / "messages" / f"0x{mid:04X}.jsonl"
             if not path.is_file():
-                continue
+                return
             with path.open(encoding="utf8", errors="replace") as records:
                 for line in records:
                     try:
                         record = json.loads(line)
                     except ValueError:
                         continue
-                    if isinstance(record, dict) and isinstance(record.get("t"), (float, int)):
-                        body = record.get("body")
-                        self._players(body, record["t"])
-                        if isinstance(body, list) and len(body) > 6 and isinstance(body[6], dict):
-                            slot = stack.COMPACT["army_hero_type"]
-                            for aid, row in body[6].items():
-                                if isinstance(row, list) and len(row) > slot and row[slot]:
-                                    self._unit_hint(stack.from_compact(aid, row, record["t"]))
+                    if (isinstance(record, dict) and record.get("d") != "C"
+                            and isinstance(record.get("t"), (float, int))):
+                        yield record["t"], mid, record.get("body")
+
+        streams = (records_for(mid) for mid in (MAP_ENTITIES, TILE_ENTITIES, ONE_ARMY, 0xA, 0x5C))
+        for when, mid, body in heapq.merge(*streams, key=lambda item: item[0]):
+            if mid in (0xA, 0x5C):
+                self.links.reports(body)
+            elif mid == ONE_ARMY:
+                one = stack.from_detail(body, when)
+                if one:
+                    self._unit_hint(one)
+            elif isinstance(body, list):
+                self._players(body, when)
+                for one in self._map_armies(body, when, mid):
+                    self._unit_hint(one)
+                self.links.events(body)
         self.names.clear()
 
     def _keep(self, click: Click | None, one: stack.Army) -> None:

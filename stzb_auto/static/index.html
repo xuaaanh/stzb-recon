@@ -2,7 +2,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="session" content="__SESSION__">
 <title>率土 · 战场手册</title><link rel="stylesheet" href="/ui.css"><script defer src="/ui.js"></script></head>
 <body><header><div class="wrap bar"><div class="brand"><i>率</i>率土 <span>战场手册</span></div>
-<nav><button data-page="field" class="active">战场</button><button data-page="sim">模拟</button><button data-page="teams">我的队伍</button><button data-page="library">战报库</button><button data-page="review">回测</button></nav>
+<nav><button data-page="field" class="active">战场</button><button data-page="sim">模拟</button><button data-page="teams">我的队伍<span id="pendingCount" hidden></span></button><button data-page="library">战报库</button><button data-page="review">回测</button></nav>
 <div class="right tools"><span id="lamp">连接中</span>
 <button id="updates" title="检查更新与设置" hidden>更新</button>
 <button id="theme" aria-label="切换到浅色模式">
@@ -17,22 +17,24 @@
 <label class="allySwitch right"><input type="checkbox" role="switch" id="showAllies" autocomplete="off">显示盟友 <span id="allyCount"></span></label>
 <button class="link" id="rulesToggle" aria-expanded="false" aria-controls="rules">识别与推荐规则</button></div>
 <div id="rules" hidden>
-<p>地图只提供弓、步、骑时，按该玩家的战报推测阵容。若有多支队伍符合，会参考同一部队此前记录的二级兵种。仍无法区分时只显示基础兵种。标有「推测」的武将、战法和兵力来自历史战报，可能与当前队伍不同。</p>
+<p>地图只提供弓、步、骑时，先按玩家和部队 ID 核对交战战报或三将实例，再参考同部队历史兵种和该玩家的战报。换将后部队 ID 可能不变。无法区分时只显示基础兵种。战法、宝物等来自匹配战报，可能已变化。</p>
+<p>同一部队两次同类出征，提速或减速超过 5 点时提示核对。有详情就读取部队速度，缺详情才按直线距离和行军时间估速。来源不同时用详情里的行军显示速度与估速区间比较。扣除整秒误差后仍相差超过 5 才提示。撤退不计入比较。速度提示不影响测算。</p>
 <p>后驻守先接敌。序号沿用已观测顺序，同秒或缺少时间时不排先后。同一坐标再次点击时更新并置顶。只有最新地块跟随地图更新，旧格保留当时的部队名单。星号表示红度由兵力反推。每次点击按当前地图名单重建，标注「地图」的时间为点击前的观测时间。平局按五分钟倒计时，到点后等待新的部队信息。</p>
 <p>盟友和本人默认隐藏，不参与实战测算。归属待确认的队伍仍展示。历史推荐统计全库双方三将及站位都相同的战报，不限玩家与攻守。镜像对局按攻方计一次。无匹配对局时不显示胜率。自动推荐按上方保存的场次比较所有已保存队伍，初始每组 100 场。比较中显示已完成队伍的暂时排名。手动测算场次单独设置。本人战报沿用同将同位同兵种的已保存队伍。其他玩家缺少特性时，展开队伍选择预设，保存后自动计算。</p>
-<p>胜率为胜场数除以总场数，平局计入总场数。战损比为敌方净损合计除以我方净损合计，净损已扣除伤兵。</p></div>
+<p>战场模拟双方满编，历史战绩按战报原结果统计。胜率 = 胜场 ÷ 总场次。平局只计入总场次，不按剩余兵力改判。战损比为敌方净损合计除以我方净损合计，净损已扣除伤兵。</p></div>
 <div id="filters" role="group" aria-label="筛选部队状态"></div>
 <div id="armies"></div>
 </section>
 <section id="sim" hidden><div class="lead bar"><div><small>临时调整在刷新后清空。武将特性预设单独保存，战场推荐也会使用。</small><h1>对战模拟</h1></div><button class="right" id="resetSim" hidden>还原全部调整</button></div>
 <div class="card"><h2>选择对手</h2><div class="bar inputs"><label>来源<select id="source"><option value="archive">历史战报</option><option value="team">已保存队伍</option><option value="custom">手动配置 / 导入 JSON</option></select></label>
 <label class="grow" id="opponentBox">对手<select id="opponent"></select></label><button id="custom" hidden>配置对手</button>
-<label>双方兵力<select id="troops"><option value="full">满编</option><option value="actual">战报实际</option><option value="total">指定总数</option></select></label><input id="total" type="number" aria-label="总兵力" min="3" value="27000" hidden></div>
-<div class="bar inputs"><label>攻守方式<select id="direction"><option value="swap">轮换攻守 · 平局比剩余兵力比例</option><option value="attack">我方进攻 · 保留平局</option><option value="defend">我方防守 · 保留平局</option></select></label>
+<label>双方兵力<select id="troops" autocomplete="off"><option value="full">满编</option><option value="total">自定义兵力</option></select></label></div>
+<div class="bar inputs" id="strengths" hidden><label>我方总兵力<input id="total" type="number" min="3" placeholder="满编"></label><label>对方总兵力<input id="enemyTotal" type="number" min="3" placeholder="满编"></label><small>留空按满编计算，指定的总兵力按每将满编兵力的比例分配。</small></div>
+<div class="bar inputs"><label>攻守方式<select id="direction"><option value="swap">轮换攻守 · 保留平局</option><option value="attack">我方进攻 · 保留平局</option><option value="defend">我方防守 · 保留平局</option></select></label>
 <span class="right" id="enemyActions" hidden><small id="enemyChanged"></small><button id="resetEnemy" hidden>还原</button><button id="editEnemy">调整对手</button></span></div>
 <div id="preview"></div></div></section>
 <section id="teams" hidden><div class="bar lead"><div><small id="teamHint">本地保存 · 与终端共用</small><h1>我的队伍</h1></div>
-<div class="right"><button id="teamPlayer">设置我的角色</button><button class="primary" id="new">＋ 新建队伍</button></div></div><div id="roster"></div></section>
+<div class="right"><button id="teamPlayer">设置我的角色</button><button id="ignoredTeams" hidden>已忽略</button><button id="pendingTeams" hidden>待确认</button><button class="primary" id="new">＋ 新建队伍</button></div></div><div id="roster"></div></section>
 <section id="library" hidden><div class="bar lead"><div><small id="summary"></small><h1>战报阵容</h1></div><input type="search" class="right" aria-label="搜索战报" id="search" placeholder="搜索玩家、武将、战报号"></div>
 <div class="card scroll"><table><thead><tr><th>玩家</th><th>三将组合</th><th>记录次数</th><th>最近战报</th><th>操作</th></tr></thead><tbody id="libraryRows"></tbody></table></div></section>
 <section id="review" hidden><div class="bar lead"><div><small>历史快照 · 按净战损统计</small><h1>个人战报回测</h1></div><select class="right" id="snapshots" aria-label="选择回测记录"></select></div><div id="audit"></div></section>
@@ -67,6 +69,9 @@
 <div class="bar"><a href="https://www.wireshark.org/download.html" target="_blank" rel="noopener noreferrer">下载安装</a>
 <button id="recheck">重新检测</button><button class="link right" id="skipSetup">跳过，仅使用模拟</button></div>
 </dialog>
+<dialog id="candidateDialog" aria-labelledby="candidateTitle" aria-describedby="candidateHint">
+<div class="bar"><h2 id="candidateTitle"></h2><button id="closeCandidates" class="right" autofocus>稍后处理</button></div>
+<p id="candidateHint"></p><p id="candidateError" class="warn" role="alert"></p><div id="candidateRows"></div></dialog>
 <dialog id="lineups" aria-labelledby="lineupTitle"><div class="bar"><h2 id="lineupTitle">新建队伍</h2><button class="right" id="blankTeam">手动新建</button><button id="cancelLineups">关闭</button></div>
 <p id="lineupHint"></p><div id="lineupRows"></div></dialog>
 <dialog id="edit"><form id="editor"><div class="bar"><h2 id="editTitle">编辑队伍</h2><button type="button" class="right" id="cancel">关闭</button></div>

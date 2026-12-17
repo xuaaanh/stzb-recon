@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from . import army_links
 from .vendor import gamedata
 from .vendor.armies import unit_ids as _unit_ids
 from .vendor.armies import units as _unit_names
@@ -30,6 +31,7 @@ COMPACT = {
     "begin_time": 4,
     "end_time": 5,
     "target_type": 9,
+    "march_origin": 10,
     "facade_ids": 15,
     "army_hero_type": 16,
     "reside_time": 23,
@@ -81,6 +83,11 @@ class Army:
     draw_until: int = 0
     local_stay: int | None = None  # 先见来袭、再见驻守时才记录对应到达秒
     prior_units_key: str = ""  # 同一部队旧地图的二级兵种，仅供消歧
+    map_state: int = 0
+    march_origin: int = 0
+    march_speed: int = 0
+    instances: tuple = ()
+    slot: army_links.Slot | None = None
 
     @property
     def order_time(self):
@@ -191,10 +198,14 @@ def from_compact(army_id, row: list, when: float = 0) -> Army:
         src = f"地图状态 {_at(row, 0)}（推定）"
     reside = _at(row, COMPACT["reside_time"]) or None
     # 皖 21:04:11 同一部队由 3 转 6，槽 23 仍是出发前在别处停留的时间。
+    # 驻守后槽 2、3 都是当前地块，槽 10 仍可保留这次出发地。不可把它当作当前位置。
+    origin = _at(row, COMPACT["march_origin"])
     landed = (_at(row, 0) == 6 and home == target and 0 < begin < arrive <= when
-              and _at(row, 10) not in (0, home) and (not reside or reside < begin))
+              and origin not in (0, home) and (not reside or reside < begin))
     return Army(
         id=army_id,
+        map_state=_at(row, 0),
+        march_origin=origin,
         user=_at(row, COMPACT["userid"]) or None,
         home=home,
         target=target,
@@ -218,9 +229,13 @@ def from_detail(body: dict, when: float = 0) -> Army | None:
     target = body.get("target_wid") or home
     ids, names = _troops(body.get("army_hero_type"), body.get("facade_ids"))
     flag = body.get("is_stay")
+    instances = tuple(body.get(k + "_heroid_u") for k in ("base", "middle", "front"))
+    if not all(type(i) is int and i > 0 for i in instances) or len(set(instances)) != 3:
+        instances = ()
     known = flag in (0, 1, "0", "1")
     return Army(
         id=int(body["armyid"]),
+        map_state=body.get("state") or 0, instances=instances,
         user=body.get("userid") or None,
         home=home,
         target=target,
@@ -229,6 +244,7 @@ def from_detail(body: dict, when: float = 0) -> Army | None:
         unit_ids=ids, units=names,
         morale=body.get("shiqi") or 0,
         speed=body.get("speed") or 0,
+        march_speed=body.get("march_show_speed") or 0,
         kind=TARGET_KINDS.get(body.get("target_type"), body.get("target_type")),
         staying=int(flag) == STAY if known else None,
         state_src=STATE_IS_STAY if known else STATE_UNKNOWN,
@@ -267,6 +283,14 @@ def merge(old: Army, new: Army) -> Army:
     规则：`0x003C` 的 `is_stay` 一旦拿到就不再被推定值覆盖；位置/到达时间用后到的
     （部队在动）；`reside_time` 一旦有值就不清空（那条 0x13A4 才有，后面的帧可能不带）。
     """
+    if new.slot is not None and new.slot is not old.slot:
+        old.instances = ()
+        old.prior_units_key = ""
+        old.speed = old.march_speed = 0
+    old.slot = new.slot
+    old.instances = new.instances or old.instances
+    old.map_state = new.map_state
+    old.march_origin = new.march_origin
     if new.source in ("0x13A2", "0x13A4") or new.home != new.target or new.staying:
         old.draw_until = new.draw_until
     if (old.home, old.target) != (new.home, new.target) or new.staying is False and new.state_src == STATE_IS_STAY:
@@ -275,7 +299,7 @@ def merge(old: Army, new: Army) -> Army:
     if new.state_src == STATE_IS_STAY or old.state_src != STATE_IS_STAY:
         if new.staying is not None:
             old.staying, old.state_src = new.staying, new.state_src
-    for name in ("home", "target", "begin", "arrive", "morale", "speed"):
+    for name in ("home", "target", "begin", "arrive", "morale", "speed", "march_speed"):
         value = getattr(new, name)
         if value:
             setattr(old, name, value)

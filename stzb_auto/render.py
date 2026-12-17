@@ -109,6 +109,8 @@ class Row:
 
 
 def _army_row(one: stack.Army, result: dict, label: str, suffix: str = "") -> Row:
+    if one.slot and one.slot.warning:
+        suffix += "  ⚠ " + one.slot.warning
     heroes = (result.get("profile") or {}).get("heroes") or []
     if len(heroes) == 3:
         blocks = [hero_cell(hero) for hero in heroes]

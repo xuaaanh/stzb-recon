@@ -115,11 +115,15 @@ nav button.active:after{content:"";position:absolute;inset:auto 10px -1px;height
 details{border-top:1px solid var(--edge);padding:12px 0;margin-top:10px}
 summary{cursor:pointer;color:var(--muted);width:fit-content;max-width:100%}
 summary:hover,details[open]>summary{color:var(--green)}
-.breakdowns{grid-template-columns:repeat(auto-fit,minmax(min(100%,345px),1fr));margin-top:10px}
+.breakdowns{grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));margin-top:10px}
 .breakdown{min-width:0}
 .breakdown h4{font-size:14px;margin:6px 0}
 .breakdown td,.breakdown th{font-size:13px;padding:7px 6px}
 .breakdown td:first-child{white-space:normal}
+@media(max-width:480px){
+ .breakdown td,.breakdown th{font-size:12px;padding:6px 3px}
+ .breakdown :is(td,th):nth-child(2){display:none}
+}
 
 /* 配队和测算 */
 #choices{margin-top:16px;gap:10px}
@@ -222,6 +226,17 @@ dialog .bar{margin-bottom:14px}
  #setup .bar>*{flex:1;text-align:center;white-space:nowrap}
  #skipSetup{flex-basis:100%!important}
 }
+#pendingCount{display:inline-block;margin-left:6px;font-size:12px;color:var(--on-primary);background:var(--gold);border-radius:12px;padding:0 6px}
+#pendingTeams,#candidateTitle{color:var(--green)}
+#candidateDialog{width:min(1040px,96vw)}
+#candidateRows article{border-top:1px solid var(--edge);padding-top:18px;margin-top:18px;overflow-wrap:anywhere}
+#candidateRows .bar{margin-bottom:0}
+#candidateRows .trio{margin:10px 0 14px}
+#candidateRows details{margin-bottom:12px;font-size:13px;color:var(--muted);white-space:pre-line}
+#candidateRows summary{cursor:pointer}
+#candidateRows label{font-size:14px}
+#candidateRows label:has(:checked){color:var(--gold)}
+#candidateError{white-space:pre-line}
 #lineups{width:min(680px,96vw)}
 #lineupRows{display:grid;gap:10px;margin-top:16px}
 #lineupRows button{display:grid;gap:4px;text-align:left;padding:12px 16px;overflow-wrap:anywhere}

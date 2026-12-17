@@ -272,7 +272,7 @@ def _check_troops(slot: dict, where: str, report: Report) -> None:
         report.errors.append(Issue("troops", f"兵力：{where} 的兵力要写正整数（{troops!r}）"))
 
 
-def _check_slot(slot, index: int, tables: profiles.Tables, report: Report) -> None:
+def check_slot(slot, index: int, tables: profiles.Tables, report: Report) -> None:
     if not isinstance(slot, dict):
         report.errors.append(Issue("slot", f"{POSITIONS[index]}：这个位置不是对象"))
         return
@@ -308,5 +308,5 @@ def validate_team(team: dict, tables: profiles.Tables, label: str | None = None)
             "slot", f"队伍要 3 个将（大营/中军/前锋），现在 {count} 个"))
         return report
     for index in range(3):
-        _check_slot(slots[index], index, tables, report)
+        check_slot(slots[index], index, tables, report)
     return report

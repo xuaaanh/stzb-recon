@@ -97,8 +97,21 @@ def save(team: dict, folder: Path | str | None = None) -> Path:
     team = {key: value for key, value in team.items() if not key.startswith("_")}
     team["name"] = name
     path = root / f"{name}.json"
-    path.write_text(json.dumps(team, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    _write(path, team)
     return path
+
+
+def _write(path, team):
+    """先写同目录临时文件，避免编辑、同步中断时截断原队伍。"""
+    f = NamedTemporaryFile("w", dir=path.parent, encoding="utf-8", delete=False)
+    tmp = Path(f.name)
+    try:
+        with f:
+            json.dump(team, f, ensure_ascii=False, indent=2)
+            f.write("\n")
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def apply_levels(team, levels):
@@ -116,31 +129,25 @@ def apply_levels(team, levels):
     return changed
 
 
-def sync_levels(levels):
-    """按原文件路径原子替换。直接读原 JSON，避免把读取时换算的宝物等字段写回。"""
+def update_files(update):
+    """直接读原 JSON，避免把读取时换算的宝物等字段写回。只替换有变化的文件。"""
     updated, failed = [], []
-    if not levels:
-        return updated, failed
     for path in files():
         if path.is_symlink():
             continue
         try:
             team = json.loads(path.read_text(encoding="utf-8"))
-            if not apply_levels(team, levels):
+            if not update(team):
                 continue
-            f = NamedTemporaryFile("w", dir=path.parent, encoding="utf-8", delete=False)
-            tmp = Path(f.name)
-            try:
-                with f:
-                    json.dump(team, f, ensure_ascii=False, indent=2)
-                    f.write("\n")
-                tmp.replace(path)
-            finally:
-                tmp.unlink(missing_ok=True)
+            _write(path, team)
             updated.append(path.stem)
         except (OSError, ValueError):
             failed.append(path.name)
     return updated, failed
+
+
+def sync_levels(levels):
+    return update_files(lambda team: apply_levels(team, levels)) if levels else ([], [])
 
 
 def describe(team: dict, tables: profiles.Tables | None = None) -> str:
@@ -390,7 +397,8 @@ def wizard(tables: profiles.Tables | None = None, ask=input, tell=print,
 # 战报档案 → 队伍（敌方）
 # --------------------------------------------------------------------------
 
-def from_archive(heroes: list[dict], tables: profiles.Tables, name: str) -> tuple[dict, list[str]]:
+def from_archive(heroes: list[dict], tables: profiles.Tables, name: str, *,
+                 observed_only=False) -> tuple[dict, list[str]]:
     """一侧战报档案（`protocol.heroes`）→ 引擎口径队伍 + 说明。
 
     主战法：战报的三个槽里包含主战法，而引擎的 `buildGeneral` 会自动挂主战法 ——
@@ -407,13 +415,13 @@ def from_archive(heroes: list[dict], tables: profiles.Tables, name: str) -> tupl
         main_game = known[6] if known and len(known) > 6 else None
         engine_main = (tables.hero(res["hero"]) or {}).get("mainSkillId") if res["hero"] else None
         skills: list[dict] = []
-        main_level = 10
+        main_level = None
         for skill, engine_id in zip(hero.get("skills") or [], res["skills"]):
             if main_game and skill.get("id") == main_game:
-                main_level = skill.get("level", 10)
+                main_level = skill.get("level")
                 continue
             if engine_main and engine_id == engine_main:
-                main_level = skill.get("level", 10)
+                main_level = skill.get("level")
                 continue
             if not engine_id:
                 # 引擎没有这个战法：保留名字与游戏 id，校验时能定位（PLAN §4.5）
@@ -426,8 +434,16 @@ def from_archive(heroes: list[dict], tables: profiles.Tables, name: str) -> tupl
             skills = skills[:2]
             notes.append(f"{where} {hero.get('name')}：战报槽位里没有主战法，只取前 2 个学习战法"
                          f"（丢掉 {'、'.join(str(item.get('id') or item.get('name')) for item in dropped)}）")
-        slot = {"heroId": res["hero"], "level": hero.get("level"), "redness": hero.get("redness", 0),
-                "skills": skills, "mainSkillLevel": main_level}
+        slot = {"heroId": res["hero"], "level": hero.get("level"), "redness": hero.get("redness", 0)}
+        # 同步旧队时不要把模拟用的默认满级、空战法或假设红度写回。
+        if not observed_only:
+            slot.update(skills=skills, mainSkillLevel=10 if main_level is None else main_level)
+        else:
+            if hero.get("redness_src") == "假设" or "redness" not in hero:
+                slot.pop("redness")
+            if main_level is not None:
+                slot["mainSkillLevel"] = main_level
+                slot["skills"] = skills
         if not res["hero"]:
             slot["heroName"] = hero.get("name")
             slot["heroGameId"] = hero.get("hero_id")

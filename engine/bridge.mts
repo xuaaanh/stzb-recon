@@ -238,36 +238,42 @@ async function cmdSimulate(req: Req): Promise<unknown> {
   }
   const seed = Number(req.seed ?? 20261127);
   if (!Number.isFinite(seed)) throw new Error(`种子不是数字（收到 ${req.seed}）`);
-  if (req.cmd === 'backtest') {
-    const combat = await load('src/engine/combat.ts');
-    const teams = combat.ensureUniqueUnitIds(mine, enemy);
-    const sum = (v: number[]) => v.reduce((a,b) => a+b,0);
-    const leftStart = sum(teams.myTeam.map((g:any) => g.maxTroops));
-    const rightStart = sum(teams.enemyTeam.map((g:any) => g.maxTroops));
-    const samples: number[][] = [];
-    // 固定攻守。保留原生平局，不套用 runBatch 的剩余兵力二次裁定。
-    for (let i = 0; i < runs; i++) {
-      const r = combat.runBattle({...teams, maxRounds:battleSim.DEFAULT_ENV.maxRounds, seed:seed+i});
-      samples.push([r.result === 'win' ? 1 : r.result === 'loss' ? -1 : 0,
-        sum(r.finalMyDead),sum(r.finalEnemyDead),r.rounds,
-        100*(sum(r.finalMyTroops)/leftStart - sum(r.finalEnemyTroops)/rightStart)]);
+  // runBatch 会按剩余兵力二次裁定平局。固定与轮换攻守都直接统计引擎原始战果。
+  const combat = await load('src/engine/combat.ts');
+  const {myTeam, enemyTeam} = combat.ensureUniqueUnitIds(mine, enemy);
+  const sum = (v: number[]) => v.reduce((a,b) => a+b,0);
+  const mineStart = sum(myTeam.map((g:any) => g.maxTroops));
+  const enemyStart = sum(enemyTeam.map((g:any) => g.maxTroops));
+  const samples: number[][] = [];
+  const fixed = req.cmd === 'backtest';
+  const start = performance.now();
+  let win = 0, loss = 0, rounds = 0, advantage = 0;
+  for (let i = 0; i < runs; i++) {
+    const swap = !fixed && i % 2 === 1;
+    const r = combat.runBattle({
+      myTeam: swap ? enemyTeam : myTeam, enemyTeam: swap ? myTeam : enemyTeam,
+      maxRounds: battleSim.DEFAULT_ENV.maxRounds, seed: seed + i,
+    });
+    const outcome = (r.result === 'win' ? 1 : r.result === 'loss' ? -1 : 0) * (swap ? -1 : 1);
+    const diff = 100 * (sum(swap ? r.finalEnemyTroops : r.finalMyTroops) / mineStart
+                       - sum(swap ? r.finalMyTroops : r.finalEnemyTroops) / enemyStart);
+    if (fixed) {
+      samples.push([outcome, sum(r.finalMyDead), sum(r.finalEnemyDead), r.rounds, diff]);
+      continue;
     }
-    return {samples};
+    if (outcome === 1) win++;
+    if (outcome === -1) loss++;
+    rounds += r.rounds;
+    advantage += diff;
   }
-  const stats = battleSim.runBatch(mine, enemy, {
-    runs,
-    env: { ...battleSim.DEFAULT_ENV, baseSeed: seed },
-  });
+  if (fixed) return {samples};
+  const winRate = win / runs;
   return {
-    runs: stats.runs,
-    winRate: stats.winRate,
-    halfWidth: stats.winRateHalfWidth,
-    win: stats.win,
-    loss: stats.loss,
-    draw: stats.draw,
-    troopAdvantage: stats.troopAdvantage,
-    avgRounds: stats.avgRounds,
-    ms: stats.ms,
+    runs, winRate, win, loss, draw: runs - win - loss,
+    halfWidth: 1.96 * Math.sqrt(winRate * (1 - winRate) / runs),
+    troopAdvantage: advantage / runs,
+    avgRounds: rounds / runs,
+    ms: performance.now() - start,
     variants,
   };
 }

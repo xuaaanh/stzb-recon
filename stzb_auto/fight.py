@@ -2,7 +2,7 @@
 
 M2 的展示链路不变：点击驱动（`watcher`）→ 认队（`resolver`）→ 单行输出（`render`）。
 M4 在这条链上加「按键测算」：`f` 把当前这块地的**驻守栈**逐支拿去和我方队伍跑蒙特卡罗
-（`assess`，兵力按 PLAN §4.8 的 fight 默认 = 战报实际）。
+（`assess`，兵力按 PLAN §4.8 的 fight 默认 = 双方满编）。
 
 测算**在后台线程里跑**：引擎慢，点击不能等（PLAN §1.5「点击路径永远不等模拟」）。
 主线程只负责攒库、显示、收键；算完的结果从队列里取出来打印。后台线程用自己的
@@ -111,7 +111,7 @@ def run(team_names: list[str], interface: str | None = None,
     tracks = app.track
     tracks.load_players(paths.PROBE_DIR)
     mine = _load(team_names)
-    opts = options or sim.Options(db=str(db.path), troops="actual", jobs=1)
+    opts = options or sim.Options(db=str(db.path), troops="full", jobs=1)
 
     frames = listen.Frames(paths.PROBE_DIR)
     events = queue.SimpleQueue()
@@ -169,11 +169,12 @@ def run(team_names: list[str], interface: str | None = None,
                 r = rows[0]
                 ratio = "我方零损" if r["exchange"] is None and r["enemyDead"] else (
                     "—" if r["exchange"] is None else f'{r["exchange"]:.2f}')
-                return f'{r["mine"]} {r["runs"]}场 胜率{r["winRate"]:.1%} 战损比{ratio}'
+                return (f'{r["mine"]} {r["runs"]}场 {r["win"]}胜/{r["loss"]}负/{r["draw"]}平 '
+                        f'胜率{r["winRate"]:.1%} 战损比{ratio}')
             history = score(record["exact"]) if record["exact"] else "暂无该阵容对局"
             text = (f'  {row["player"]} #{row["armyId"]} · {row["group"]} · {row["source"]}'
                     f' ｜ 全库同阵容同站位历史推荐 · {history}'
-                    f' ｜ 蒙特卡洛 {score(monte.get("rows")) if monte.get("rows") else monte.get("error") or "测算中"}')
+                    f' ｜ 蒙特卡洛（双方满编） {score(monte.get("rows")) if monte.get("rows") else monte.get("error") or "测算中"}')
             if printed.get(row["armyId"]) != text:
                 print(text)
                 printed[row["armyId"]] = text

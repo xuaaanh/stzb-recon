@@ -159,6 +159,7 @@ class FieldTest(unittest.TestCase):
             self.assertEqual([c.args[2] for c in run.call_args_list], [False, True])
             self.assertTrue(all("record" in r and "monte" in r for r in rows))
             self.assertEqual([c.args[1].runs for c in run.call_args_list], [100,100])
+            self.assertEqual([c.args[1].troops for c in run.call_args_list], ["full", "full"])
             self.app.api("auto-runs", {"runs":125})
             self.assertFalse(self.app.cache)
             self.assertTrue(all("record" in r and "monte" not in r for r in rows))
@@ -193,6 +194,8 @@ class FieldTest(unittest.TestCase):
                     self.app.pool,"submit",return_value=None) as submit:
                 self.app.measure(request)
                 self.assertTrue(submit.call_args.args[-1])
+                self.assertEqual(submit.call_args.args[2].troops, "full")
+                self.assertIn("双方满编", self.app.job["label"])
                 self.assertIn("(1135,893)",self.app.job["label"])
                 self.feed((110,True,21,[1135,893]))
                 self.assertEqual([t["wid"] for t in self.app.api("status",{})["tiles"]], [self.w,self.w+2])
@@ -244,7 +247,7 @@ class FieldTest(unittest.TestCase):
         mine["slots"][0].update(add={"attack":5},skills=[{"id":"bubu_weiyin","level":10}],
                                 secondaryTroop="轻骑兵",traits=["出奇","疾行"])
         foe["slots"][0].update(add={"defense":3},treasure={"treasureId":1025,"level":5})
-        data = dict(names=["我方"],mode="sim",runs=5,troops="actual",direction="defend",
+        data = dict(names=["我方"],mode="sim",runs=5,direction="defend",
                     overrides={"我方":mine},team=foe,editedEnemy=True)
         before = self.db.point_fixes()
         with patch.object(dashboard.teams, "load",return_value=original), patch.object(
@@ -254,10 +257,17 @@ class FieldTest(unittest.TestCase):
             self.assertTrue(defending)
             self.assertEqual(opts.runs, 5)
             payload = batches[0][2][0]["payload"]
+            self.assertTrue(all("troops" not in s for side in payload.values() for s in side["slots"]))
             self.assertEqual(payload["mine"]["slots"][0],
-                             dict(mine["slots"][0], add={"attack": 5, "strategy": 85}))
+                             dict({k:v for k,v in mine["slots"][0].items() if k!="troops"}, add={"attack": 5, "strategy": 85}))
             self.assertEqual(payload["enemy"]["slots"][0],
-                             dict(foe["slots"][0], add={"defense": 3, "strategy": 87}))
+                             dict({k:v for k,v in foe["slots"][0].items() if k!="troops"}, add={"defense": 3, "strategy": 87}))
+            self.app.measure(dict(data, troops="full", enemyTroops=17000))
+            custom = submit.call_args.args[1][0][2][0]["payload"]
+            self.assertEqual(sum(s["troops"] for s in custom["enemy"]["slots"]), 17000)
+            self.assertTrue(all("troops" not in s for s in custom["mine"]["slots"]))
+            with self.assertRaisesRegex(ValueError, "满编"):
+                self.app.measure(dict(data, troops="actual"))
             self.assertEqual(mine["slots"][0]["add"], {"attack": 5})
             self.assertEqual(foe["slots"][0]["add"], {"defense": 3})
             self.app.measure(dict(data, overrides={}, team=raw, editedEnemy=False, direction="swap"))
@@ -377,6 +387,8 @@ class FieldTest(unittest.TestCase):
             self.assertEqual(history.compare([dict(name="错位",slots=slots[::-1])], enemy)["exact"], [])
             self.assertEqual(result["runs"], 2)
             self.assertEqual(result["winRate"], win)
+            self.assertEqual((result["win"], result["loss"], result["draw"]),
+                             (1, 0, 1) if mine is a else (0, 1, 1))
             self.assertAlmostEqual(result["exchange"], ratio)
 
     def test_allies_self_and_unknown_excluded_from_enemy_recommendations(self):
@@ -455,4 +467,5 @@ class FieldTest(unittest.TestCase):
         d=dashboard.field_stats(payload,2,5,True)
         self.assertEqual((a["exchange"],a["win"],a["draw"]),(2,1,1))
         self.assertEqual((d["exchange"],d["loss"],d["draw"]),(.5,1,1))
+        self.assertEqual((a["winRate"],d["winRate"]),(.5,0))
         self.assertEqual(engine.return_value.request.call_args.kwargs["mine"]["name"],"对手")

@@ -308,7 +308,7 @@ def _cmd_stack(args: argparse.Namespace) -> int:
                  if (team := teams_module.load(name, args.teams_dir))] if args.mine
                 else teams_module.load_all(args.teams_dir))
         options = sim_module.Options(db=args.db, teams_dir=args.teams_dir, runs=args.runs,
-                                     troops="actual", jobs=1)
+                                     troops="full", jobs=1)
     with store.Store(args.db) as db:
         result = db.ingest(folder, tables)
         library = resolver.Library(db)
@@ -539,7 +539,7 @@ def main(argv: list[str] | None = None) -> int:
                               f"~{sim_module.RUNS_RANGE[1]}）")
     sim_cmd.add_argument("--seed", type=int, default=sim_module.SEED_DEFAULT,
                          help=f"随机种子（默认 {sim_module.SEED_DEFAULT}；同种子同结果）")
-    sim_cmd.add_argument("--troops", help="兵力口径：full=满编（默认）/ actual=战报实际 / 正整数=总兵力")
+    sim_cmd.add_argument("--troops", type=sim_module.checked_troops, help="双方满编（默认 full）或指定每队总兵力（整数，至少 3）")
     sim_cmd.add_argument("--jobs", type=int, default=0,
                          help="并行桥进程数（0=自动，最多 4；同种子结果不变）")
     sim_cmd.add_argument("--db", help=f"库文件（默认 {paths.DB_PATH}）")

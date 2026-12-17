@@ -1,7 +1,7 @@
-"""认队：`(玩家, 三兵种)` → 候选阵容 + 依据。
+"""认队：优先核对玩家、部队号和当次编队，再按兵种查战报（PLAN §9）。
 
 敌方部队包里**没有武将 id / 战法 / 兵力**（`*_heroid_u` 是服务器实例号），所以「这支部队是谁」
-只能拿本地战报库反查：同一玩家、同样三个二级兵种的阵容，以前在战报里长什么样。
+先用同一部队的地图战斗事件或详情实例号查战报。没有关联时才回落到兵种索引。
 
 判据的强弱沿用 `vendor/lineups.guess`（与 warroom 同口径，顺序即可信度）：
 
@@ -10,7 +10,7 @@
     3. 全局同兵种组合唯一
     4. 兵种部分相同或对应多种阵容时，保留未知，不自动拿去测算
 
-新地图仅有弓步骑时，单独按该玩家的战报核对，必要时用同一部队的旧兵种消歧。
+新地图仅有弓步骑时，先核对同一部队的旧兵种，再查该玩家基础兵种组合。
 第 1 条之外的都只是「推测」，`-v` 里会写明依据与见过几次。
 连一个候选都没有时**不编**：返回原因（兵种没进阶 / 库里没有相近阵容），由渲染层标 `[未观测]`。
 """
@@ -97,16 +97,25 @@ class Library:
         if len(one.units) != 3 or "未知" in one.units:
             result["why"] = "未收到完整三兵种"
             return result
+        slot = one.slot
+        if slot and (slot.user, slot.army) == (one.user, one.id) and (
+                slot.battle or slot.instances or slot.previous):
+            return self._resolve_slot(one, result)
         groups = self.by_player_classes.get((one.name, tuple(sorted(one.units))))
         if not groups:
             result["why"] = "仅收到基础兵种，该玩家暂无对应战报"
             return result
-        if len(groups) == 1:
+        if one.prior_units_key and _classes(one.prior_units_key) == tuple(sorted(one.units)):
+            key = one.prior_units_key
+            basis = "同部队历史兵种推测"
+            if key not in groups:
+                result["why"] = "同部队历史兵种与现有战报不符，阵容待核对"
+                return result
+        elif len(groups) == 1:
             key = next(iter(groups))
             basis = "同玩家基础兵种推测"
         else:
-            key = one.prior_units_key
-            basis = "同部队历史兵种推测"
+            key = None
         if key not in groups or len(groups[key]) != 1:
             result["why"] = "该玩家有多支相同基础兵种的队伍，无法确定阵容"
             return result
@@ -116,6 +125,40 @@ class Library:
             result.update(candidates=[(lineup, count, basis)], basis=basis, profile=profile)
         else:
             result["why"] = "没有匹配的五星队伍"
+        return result
+
+    def _resolve_slot(self, one, result):
+        """只取关联战报的对应一侧，不能用另一支相同基础兵种的队伍顶替。"""
+        slot = one.slot
+        link = slot.battle
+        basis = "部队 ID 关联交战战报"
+        if not link and slot.previous:
+            link = slot.previous
+            basis = "同部队 ID 历史战报推测"
+        if not link:
+            link = (slot.reports or {}).get(one.name)
+            basis = "部队 ID 与三将实例匹配"
+        if not link:
+            result["why"] = "该部队三将实例暂无匹配战报"
+            return result
+        report = self.store.report(link.bid)
+        if not report:
+            result["why"] = f"部队已关联战报 {link.bid}，等待战报入库"
+            return result
+        heroes = report["sides"][link.side]
+        units = sorted(h["unit_id"] for h in heroes if h.get("unit_id"))
+        key = ",".join(map(str, units))
+        if (not one.name or report[link.side + "_name"] != one.name
+                or (report["time"], report["wid"]) != (link.at, link.wid)
+                or _classes(key) != tuple(sorted(one.units))):
+            result["why"] = "部队关联战报与当前玩家、时间、地块或阵容不符，待核对"
+            return result
+        if not self.store.playable(heroes):
+            result["why"] = f"部队已关联战报 {link.bid}，未匹配到可测算的五星阵容"
+            return result
+        lineup = tuple(sorted(h["name"] for h in heroes))
+        profile = dict(battle_id=link.bid, side=link.side, player=one.name, at=link.at, heroes=heroes)
+        result.update(candidates=[(lineup, 0, basis)], basis=basis, profile=profile)
         return result
 
     def _profile(self, player: str | None, lineup: tuple, units=None) -> dict | None:

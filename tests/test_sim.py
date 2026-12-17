@@ -1,4 +1,4 @@
-"""sim 模式（M3）：同种子同结果、镜像≈50%、三条对手入口、并行、缺口报错。
+"""sim 模式（M3）：同种子同结果、镜像保留平局、三条对手入口、并行、缺口报错。
 
 需要引擎桥；没有引擎时整类跳过（与 `test_skilllevels` 同口径）。
 """
@@ -109,12 +109,28 @@ class SimTest(unittest.TestCase):
         self.assertEqual(row["payload"]["mine"]["slots"][2]["add"], {"speed": 5, "defense": 45})
         self.assertEqual(row["payload"]["enemy"]["slots"][2]["add"], {"speed": 5, "strategy": 45})
 
-    def test_mirror_match_is_about_fifty_percent(self) -> None:
+    def test_mirror_match_preserves_engine_draws(self) -> None:
         result = self.results(enemy_json=str(self.enemy_path), runs=200)[0]
         self.assertNotIn("error", result, result)
         self.assertEqual(result["runs"], 200)
         self.assertEqual(result["win"] + result["loss"] + result["draw"], 200)
-        self.assertAlmostEqual(result["winRate"], 0.5, delta=0.12, msg=result)
+        self.assertEqual((result["win"], result["loss"], result["draw"]), (66, 84, 50))
+        self.assertEqual(result["winRate"], 66 / 200)
+
+    def test_rotating_rounds_use_raw_outcomes_and_our_side(self) -> None:
+        mine, enemy = make_team(), make_team()
+        enemy["slots"][0]["troops"] = 1100
+        engine = bridge.shared()
+        runs, seed = 13, 109
+        results = engine.request("simulate", mine=mine, enemy=enemy, runs=runs, seed=seed)
+        outcomes = []
+        for index in range(runs):
+            left, right = (mine, enemy) if index % 2 == 0 else (enemy, mine)
+            row, = engine.request("backtest", mine=left, enemy=right, runs=1, seed=seed+index)["samples"]
+            outcomes.append(row[0] if index % 2 == 0 else -row[0])
+        self.assertEqual([results[k] for k in ("win", "loss", "draw")],
+                         [outcomes.count(x) for x in (1, -1, 0)])
+        self.assertEqual(results["winRate"], outcomes.count(1) / runs)
 
     # ---- 三条入口 -----------------------------------------------------
 
@@ -152,6 +168,24 @@ class SimTest(unittest.TestCase):
         self.assertEqual(result["troops"]["enemy"]["mode"], "actual")
         self.assertEqual(result["troops"]["enemy"]["troops"], [10100, 9100, 9100])
         self.assertIn("没有战报兵力", result["troops"]["mine"]["text"])
+
+    def test_custom_troop_totals_are_independent_and_default_full(self) -> None:
+        other = make_team()
+        other["slots"][0]["troops"] = 123
+        with store.Store(self.db) as db:
+            for mine, enemy in [("full", "full"), ("full", "9000"), ("12000", "full"), ("20000", "18000")]:
+                row, = sim.prepare_batch([other], (other, "对手", []),
+                                         self.options(troops=mine, enemy_troops=enemy), self.tables, db, {})
+                for side, strength in [("mine", mine), ("enemy", enemy)]:
+                    slots = row["payload"][side]["slots"]
+                    if strength == "full":
+                        self.assertFalse(any("troops" in s for s in slots))
+                    else:
+                        self.assertEqual(sum(s["troops"] for s in slots), int(strength))
+            self.assertEqual(other["slots"][0]["troops"], 123)
+        for invalid in ("actual", 0, 2, -1, 4.5):
+            with self.assertRaises(ValueError):
+                sim.checked_troops(invalid)
 
     def test_enemy_hand_entered(self) -> None:
         answers = iter([
