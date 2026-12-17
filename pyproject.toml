@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "stzb-auto"
-version = "1.1.1"
+version = "1.2.0"
 description = "率土之滨：本地抓包认队 + 战斗胜率测算（fight / sim 两种模式）"
 requires-python = ">=3.11"
 dependencies = ["pypinyin>=0.50"]

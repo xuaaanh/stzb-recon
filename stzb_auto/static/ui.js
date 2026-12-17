@@ -12,10 +12,12 @@ const statNames={attack:"攻击",defense:"防御",strategy:"谋略",speed:"速�
 const lookup=(items,id)=>items.find(x=>String(x.id)===String(id));
 const hero=id=>lookup(catalog.heroes,id);
 const skill=s=>lookup(catalog.skills,s.id)?.name||s.name||catalog.mainNames[s.id]||s.id;
+const affixUnit=unit=>({percent:"%",point:"点",round:"回合",count:"次"})[unit]||"";
+const gradeLabel=a=>a.advance?"满级":a.quality?a.quality+"档":"未收录";
 function affixLabel(a){
- const unit=({percent:"%",point:"点",round:"回合",count:"次"})[a.unit||catalog.affixes[a.name]?.unit]||"";
+ const unit=affixUnit(a.unit||catalog.affixes[a.name]?.unit);
  const effect=a.value==null?"待核":a.value+unit;
- return a.name+effect+(a.grade?"（"+a.grade+"档 · "+a.mapping+"）":"");
+ return a.name+effect+(a.code?"（"+gradeLabel(a)+" · "+a.mapping+"）":"");
 }
 const gear=g=>g?(lookup(catalog.treasures,g.treasureId)?.name||g.name||g.treasureId)+" Lv."+g.level+(g.affix?" · "+affixLabel(g.affix):""):"无宝物";
 const option=(val,text,sel)=>'<option value="'+esc(val)+'"'+(String(val)===String(sel)?" selected":"")+'>'+esc(text)+'</option>';
@@ -660,10 +662,10 @@ function editor(team,enemy=false,editing=false,temporary=null,candidate=null){
  }
  editNote(draft.source?.note||"");
  $("upload").value="";
+ const num=(key,title,val,min=0,max=999)=>'<label>'+title+'<input data-k="'+key+'" type="number" min="'+min+'" max="'+max+'" value="'+esc(val)+'"></label>';
+ const sel=(key,title,arr,value,placeholder)=>'<label>'+title+'<select data-k="'+key+'">'+option("",placeholder,value)+(value&&!arr.some(x=>String(x[0])===String(value))?option(value,"缺少 "+value,value):"")+arr.map(([id,txt])=>option(id,txt,value)).join("")+'</select></label>';
  $("fields").innerHTML=positions.map((pos,i)=>{
   const s=draft.slots[i],g=s.treasure||{};
-  const num=(key,title,val,min=0,max=999)=>'<label>'+title+'<input data-k="'+key+'" type="number" min="'+min+'" max="'+max+'" value="'+esc(val)+'"></label>';
-  const sel=(key,title,arr,value,placeholder)=>'<label>'+title+'<select data-k="'+key+'">'+option("",placeholder,value)+(value&&!arr.some(x=>String(x[0])===String(value))?option(value,"缺少 "+value,value):"")+arr.map(([id,txt])=>option(id,txt,value)).join("")+'</select></label>';
   const pair=(a,b)=>'<div class="pair">'+a+b+'</div>';
   const skills=[0,1].map(k=>{
    const x=s.skills?.[k]||{};
@@ -675,8 +677,9 @@ function editor(team,enemy=false,editing=false,temporary=null,candidate=null){
    '<div class="traits" data-k="traits"></div>'+
    pair('<label>自带战法<input readonly data-k="mainName"></label>',num("main","等级",s.mainSkillLevel??10,1,10))+skills+
    '<small data-k="skillNote"></small>'+
-   pair(sel("gear","宝物",catalog.treasures.map(y=>[y.id,y.name]),g.treasureId,"无宝物"),num("gearLevel","等级",g.level??10,0,10))+
-   pair(sel("affix","词条",[],null,"无词条"),num("value","实际效果",g.affix?.value??""))+
+   pair(sel("gear","宝物",catalog.treasures.map(y=>[y.id,y.name+" · "+y.quality+(y.supported?"":"（仅查阅）")]),g.treasureId,"无宝物"),num("gearLevel","等级",g.level??10,0,10))+
+   sel("affix","锻造词条",[],null,"无词条")+
+   pair(sel("grade","品质档与编码",[],null,"手填实效"),'<div data-k="effect"></div>')+
    '<p data-k="gearNote"></p>'+
    '<div class="pointDirection">'+sel("pointStat","余点去向",Object.entries(statNames),s.pointStat,"自动")+'</div>'+
    '<small data-k="budget"></small><div class="points">'+stats.map(key=>num(key,statNames[key],s.add?.[key]??"")).join("")+'</div></fieldset>';
@@ -701,10 +704,22 @@ function editor(team,enemy=false,editing=false,temporary=null,candidate=null){
    const selected=[0,1].some(k=>el("s"+k).value==="mianhe_xinxi");
    el("skillNote").textContent=selected?"面和心阋 · A 级指挥 · 距离 5。三将阵营不完全相同时，前 3 回合自身和两名敌将禁疗，敌军全体攻击、防御、谋略降低 12.5% 至 25%。":"";
    const name=el("affix").value,d=catalog.affixes[name];
-   const suffix=name==="惑言"?"次":({round:"回合",percent:"%",point:"点"})[d?.unit]||"";
-   const a=draft.slots[i].treasure?.affix;
-   const gearSource=a?.grade&&a.name===name&&draft.slots[i].treasure.treasureId===+el("gear").value?"原档 "+a.grade+" · "+a.mapping+"。":"";
-   el("gearNote").textContent=d?gearSource+"请填实际效果（"+d.min+"~"+d.max+suffix+"）。"+(d.grades?"档表推定，从第 1 档起依次为 "+d.grades.join(" / ")+suffix:""):"";
+   const item=lookup(catalog.treasures,el("gear").value);
+   const row=catalog.affixGrades[el("grade").value];
+   const source=draft.slots[i].treasure;
+   const originalCode=source?.treasureId===item?.id&&source?.code;
+   const notes=[];
+   if(item){
+    if(!item.supported||d&&!d.supported)notes.push("仅供查阅，当前引擎无法模拟。");
+    if(originalCode)notes.push("原编码 "+originalCode+"。");
+    if(d){
+     const count=el("value").value||d.min+"～"+d.max;
+     notes.push(name==="惑言"?"正式回合开始后，自带战法成功施加的前 "+count+" 个控制效果（混乱、暴走、怯战、犹豫）各延长 1 回合。":d.desc.replaceAll("#","")+"。");
+     notes.push(row?.value!=null?row.mapping+"，修改实效后将转为手填。":
+       (row?"该档实效待核，":"")+"请手填游戏实效（"+d.min+"~"+d.max+affixUnit(d.unit)+"）。");
+    }else notes.push(item.skillDesc||item.policyDesc);
+   }
+   el("gearNote").textContent=notes.join(" ");
    const add=readAdd(f);
    const fallback=statNames[lists.pointStats[h?.id]];
    direction.options[0].textContent=fallback?"自动（"+fallback+"）":"自动";
@@ -712,12 +727,29 @@ function editor(team,enemy=false,editing=false,temporary=null,candidate=null){
    el("budget").textContent=[add?"手填 "+used+" / "+limit:"自由加点",note||(!limit?"0 点":"")].filter(Boolean).join(" · ");
    el("budget").classList.toggle("warn",used>limit);
   }
+  function grades(code,value=""){
+   const g=lookup(catalog.treasures,el("gear").value),name=el("affix").value;
+   const d=catalog.affixes[name],unit=affixUnit(d?.unit);
+   el("effect").innerHTML=name==="惑言"
+    ?sel("value","延长次数",Array.from({length:d.max-d.min+1},(_,i)=>[d.min+i,(d.min+i)+"次"]),value,"请选择")
+    :num("value","实际效果",value);
+   el("value").oninput=()=>{el("grade").value=""};
+   const rows=g&&name?Object.values(catalog.affixGrades).filter(a=>a.group===g.affixGroup&&a.name===name):[];
+   rows.sort((a,b)=>a.quality-b.quality||a.advance-b.advance||a.code-b.code);
+   el("grade").innerHTML=option("","手填实效")+rows.map(a=>option(a.code,
+    gradeLabel(a)+" · "+(a.value==null?"待核":a.value+unit+(a.mapping==="档表存疑"?" 存疑":""))+" · "+a.code,code)).join("");
+   el("grade").disabled=!rows.length;
+   el("value").required=!!name;
+   el("value").disabled=!name;
+  }
   function affix(existing){
    const g=lookup(catalog.treasures,el("gear").value);
-   el("affix").innerHTML=option("","无词条")+(g?.affixPool||[]).map(a=>option(a,a,existing)).join("");
+   el("affix").innerHTML=option("","无词条")+(g?.affixPool||[]).map(a=>
+    option(a,a+(catalog.affixes[a]?.supported?"":"（仅查阅）"),existing?.affix?.name)).join("");
    el("gearLevel").max=g?.maxLevel??10;
    el("gearLevel").disabled=!g;
-   el("value").required=!!el("affix").value;
+   el("affix").disabled=!g;
+   grades(existing?.code,existing?.affix?.value??"");
   }
   function traits(existing=[]){
    const pool=catalog.traits?.[el("troop").value]||[];
@@ -728,9 +760,10 @@ function editor(team,enemy=false,editing=false,temporary=null,candidate=null){
   }
   el("troop").onchange=()=>traits();
   traits(draft.slots[i].traits||[]);
-  el("gear").onchange=()=>{affix();el("gearLevel").value=el("gearLevel").max;el("value").value="";budget()};
-  el("affix").onchange=()=>{el("value").required=!!el("affix").value;el("value").value="";budget()};
-  f.oninput=budget;affix(draft.slots[i].treasure?.affix?.name);budget();
+  el("gear").onchange=()=>{f.dataset.gearChanged="1";affix();el("gearLevel").value=el("gearLevel").max;budget()};
+  el("affix").onchange=()=>{f.dataset.gearChanged="1";grades();budget()};
+  el("grade").onchange=()=>{el("value").value=catalog.affixGrades[el("grade").value]?.value??"";budget()};
+  f.oninput=budget;affix(draft.slots[i].treasure);budget();
  });
  if(!$("edit").open)$("edit").showModal();
  $("edit").scrollTop=0;
@@ -746,7 +779,14 @@ function collect(){
   for(const k of [0,1])if(v("s"+k))s.skills.push({id:v("s"+k),level:+v("l"+k)});
   if(v("gear")){
    s.treasure={treasureId:+v("gear"),level:+v("gearLevel")};
-   if(v("affix"))s.treasure.affix={name:v("affix"),value:+v("value")};
+   if(v("affix")){
+    const name=v("affix"),value=+v("value"),row=catalog.affixGrades[v("grade")];
+    s.treasure.affix={name,value};
+    if(row&&row.value!=null&&row.value===value){
+     s.treasure.code=row.code;
+     s.treasure.affix={...row};
+    }
+   }
   }
   const add=readAdd(f);
   if(add)s.add=add;
@@ -756,8 +796,9 @@ function collect(){
    const traits=[v("trait0"),v("trait1")].filter(Boolean);
    if(traits.length)s.traits=traits;
   }else if(old.heroId===s.heroId&&old.secondaryTroop===s.secondaryTroop&&old.traits)s.traits=old.traits;
-  if(old.treasure&&s.treasure&&old.treasure.treasureId===s.treasure.treasureId&&old.treasure.affix?.name===s.treasure.affix?.name&&old.treasure.affix?.value===s.treasure.affix?.value)
-    s.treasure={...s.treasure,...old.treasure,level:s.treasure.level};
+  if(old.treasure?.code&&s.treasure?.treasureId===old.treasure.treasureId&&
+     !v("affix")&&!f.dataset.gearChanged)
+    throw Error(positions[i]+" 原词条编码 "+old.treasure.code+" 未匹配，请重新选择宝物或词条");
   team.slots.push(s);
  });
  if(draft.source)team.source=draft.source;
@@ -914,7 +955,9 @@ act("libraryRows",async e=>{
 });
 $("search").oninput=library;$("source").onchange=opponents;$("opponent").onchange=preview;
 $("troops").onchange=()=>{$("strengths").hidden=$("troops").value!=="total"};
-document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>go(b.dataset.page));
+// 图鉴与队伍均加载后再开放导航，避免首次点击时队伍列表仍为空。
+const navigation=document.querySelectorAll("nav button");
+navigation.forEach(b=>{b.disabled=true;b.onclick=()=>go(b.dataset.page)});
 async function init(){
  catalog=await api("catalog");
  if(catalog.history.length){
@@ -924,6 +967,7 @@ async function init(){
  }
  await refresh();
  go(location.hash==="#review"?"review":catalog.simulationOnly?"sim":"field");
+ navigation.forEach(b=>b.disabled=false);
  await poll();
  if(catalog.captureMissing.length&&!state?.active)showSetup(catalog.captureMissing);
  initialized=true;promptCandidates();showUpdate(state?.update);

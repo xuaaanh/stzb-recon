@@ -645,9 +645,7 @@ class Dashboard:
                     "mainNames": {s["id"]: s["name"] for s in t.main_skills},
                     "search": {x["name"]: search_key(x["name"]) for x in (*t.heroes, *t.skills)},
                     "heroes": t.heroes, "skills": t.skills, "troops": t.troops, "traits": t.troop_traits,
-                    "treasures": t.treasures, "affixes": {
-                        name: dict(d, grades=affixes.STEPS.get((d["min"], d["max"]), ()))
-                        for name, d in t.affixes.items()},
+                    "treasures": t.treasures, "affixes": t.affixes, "affixGrades": affixes.VARIANTS,
                     "history": [f"{x['time']} · ({x['x']},{x['y']})" for x, *_ in self.history]}
         if action == "my-lineups":
             return {"player": self.player, "lineups": self.my_lineups()}

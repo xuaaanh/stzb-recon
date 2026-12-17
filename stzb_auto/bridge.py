@@ -14,7 +14,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import paths
+from . import affixes, paths
 
 LOG_PATH = paths.STATE_DIR / "bridge.log"
 
@@ -139,7 +139,7 @@ class Bridge:
         return dict(self.request("ping") or {})
 
     def catalog(self) -> dict:
-        return dict(self.request("catalog") or {})
+        return affixes.catalog(self.request("catalog") or {}, export=True)
 
     def simulate(self, mine: dict, enemy: dict, runs: int = 300,
                  seed: int = 20261127) -> dict:

@@ -413,10 +413,14 @@ class Store:
         heroes = json.loads(raw)
         for hero in heroes:
             gear = hero.get("gear")
-            if gear and gear.get("code"):
+            if gear:
                 if self._tables is None:
                     self._tables = profiles.Tables.load()
-                gear.update(self._tables.decode_affix(gear["code"]))
+                treasure = self._tables.treasure(gear["id"])
+                if treasure:
+                    gear["name"] = treasure["name"]
+                if gear.get("code"):
+                    gear.update(self._tables.decode_affix(gear["code"]))
         return heroes
 
     def observations(self):

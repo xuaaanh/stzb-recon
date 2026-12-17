@@ -221,20 +221,28 @@ def _check_treasure(slot: dict, where: str, tables: profiles.Tables, report: Rep
             "treasure", f"缺宝物：{treasure_id} ← {where}（当前引擎表里没有）"))
         return
 
+    if not treasure.get("supported", True):
+        reason = "内政宝物不参与战斗" if treasure.get("policyTag") else "引擎尚未支持该阶段的固有效果"
+        report.errors.append(Issue("treasure", f"{where} 的{treasure['name']}仅供查阅，{reason}"))
+        return
     limit = treasure.get("maxLevel", 10)
     level = _number(gear.get("level", limit))
     if level is None or not 0 <= level <= limit:
         report.errors.append(Issue("treasure", f"{where} 的{treasure['name']}等级应为 0~{limit}"))
 
     affix = gear.get("affix")
-    if not affix:
+    if not affix and not gear.get("code"):
+        return
+    if not isinstance(affix, dict):
+        report.errors.append(Issue("treasure", f"{where} 的词条编码 {gear.get('code')} 未解出，请重新选择词条"))
         return
     name = str(affix.get("name") or "")
     pool = list(treasure.get("affixPool") or [])
     if not name:
         report.errors.append(Issue("treasure", f"宝物词条：{where} 的 {treasure['name']} 没写词条名"))
         return
-    if tables.affix(name) is None:
+    bounds = tables.affix(name)
+    if bounds is None:
         report.errors.append(Issue(
             "treasure", f"宝物词条：引擎词条表里没有「{name}」← {where}"))
         return
@@ -243,9 +251,22 @@ def _check_treasure(slot: dict, where: str, tables: profiles.Tables, report: Rep
             "treasure", f"宝物词条：「{name}」不属于 {treasure['name']} ← {where}"
                        f"（可选：{'、'.join(pool)}）"))
         return
+    if not bounds.get("supported", True):
+        report.errors.append(Issue("treasure", f"{where} 的「{name}」仅供查阅，引擎尚未支持该词条"))
+        return
+    if gear.get("code"):
+        decoded = tables.decode_affix(gear["code"])
+        expected = decoded["affix"]
+        if not expected or expected["value"] is None:
+            report.errors.append(Issue("treasure", f"{where} 的{decoded['note']}，请编辑宝物填写实效"))
+            return
+        if (expected["group"] != treasure["affixGroup"] or expected["name"] != name
+                or expected["value"] != affix.get("value")):
+            report.errors.append(Issue("treasure",
+                f"{where} 的编码 {gear['code']} 与{treasure['name']}的词条或实效不符，请重新选择"))
+            return
     if "grade" in affix and affix.get("value") is None:
-        report.errors.append(Issue("treasure",
-            f"{where} 的「{name}」第 {affix['grade']} 档暂无对应值，请编辑宝物填写实效"))
+        report.errors.append(Issue("treasure", f"{where} 的「{name}」实效待核，请编辑宝物填写实效"))
         return
     if affix.get("mapping") == "档表存疑":
         report.warnings.append(Issue("treasure",
@@ -255,9 +276,11 @@ def _check_treasure(slot: dict, where: str, tables: profiles.Tables, report: Rep
         report.errors.append(Issue(
             "treasure", f"宝物词条：{where} 的「{name}」没写数值（value）"))
         return
-    bounds = tables.affix(name) or {}
     low, high = bounds.get("min"), bounds.get("max")
     if low is not None and high is not None and not float(low) <= value <= float(high):
+        if bounds.get("unit") == "count":
+            report.errors.append(Issue("treasure", f"{where} 的「{name}」次数须为 {low}～{high} 次"))
+            return
         report.warnings.append(Issue(
             "treasure", f"{where} 的「{name}」数值 {value} 不在官方区间 {low}~{high}"
                         f"（手动数值按原值计算）"))

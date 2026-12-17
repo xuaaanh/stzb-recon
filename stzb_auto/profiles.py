@@ -3,8 +3,8 @@
 `protocol` 只管把协议翻成人话（武将 id、战法 id、词条编码…）；
 这里负责把它们对到**引擎**那一侧（`h24` / `quhu_tunlang` / 宝物 id），对不上的地方如实登记成缺口。
 
-引擎表只有一个来源：`state/catalog.json`（`python -m stzb_auto catalog --out state/catalog.json`
-导出，内容是引擎自己的武将/战法/兵种/宝物/词条）。文件不在就直接问桥要，不猜、不内置副本。
+引擎能力来自`state/catalog.json`（`python -m stzb_auto catalog --out state/catalog.json`
+导出，内容是引擎自己的武将/战法/兵种/宝物/词条）。文件不在就直接问桥要，宝物和词条的官方快照由 affixes 叠加。
 """
 
 from __future__ import annotations
@@ -57,6 +57,8 @@ class Tables:
 
     @classmethod
     def from_dict(cls, data: dict) -> "Tables":
+        if data.get("treasures"):
+            data = affixes.catalog(data)
         return cls(
             heroes=list(data.get("heroes") or []),
             skills=list(data.get("skills") or []),
@@ -207,10 +209,14 @@ class Tables:
         return self._treasure_by_id.get(int(treasure_id))
 
     def decode_affix(self, code: int | None) -> dict:
-        """词条编码 `组×10000 + 序号×100 + 档号` → `{group,index,grade,value,name}`（解不出就说明原因）。"""
+        """按完整编码取官方品质档与满级标记，保留原始后缀和实效来源。"""
         if not code:
             return {"affix": None, "note": "无词条（编码 0）"}
-        group, rest = divmod(int(code), 10000)
+        if isinstance(code, str) and code.isascii() and code.isdigit() and len(code) <= 6:
+            code = int(code)
+        if type(code) is not int:
+            return {"affix": None, "note": "词条编码无效"}
+        group, rest = divmod(code, 10000)
         index, grade = divmod(rest, 100)
         names = self._affix_groups.get(group)
         if not names:
@@ -220,10 +226,20 @@ class Tables:
             return {"affix": None, "note": f"组 {group} 只有 {len(names)} 条词条，序号 {index} 越界"}
         name = names[index - 1]
         defn = self.affixes.get(name) or {}
-        affix = affixes.mapped(name, grade, defn)
-        affix.update(group=group, index=index, range=[defn.get("min"), defn.get("max")],
-                     value_in_range=affix["value"] is not None)
-        note = "" if affix["value"] is not None else f"{name} 第 {grade} 档未核实，需手填实际效果"
+        variant = affixes.VARIANTS.get(code)
+        if not variant or variant["name"] != name:
+            return {"affix": dict(name=name, code=code, group=group, index=index, grade=grade,
+                                  suffix=grade, quality=None, advance=None, unit=defn.get("unit"),
+                                  value=None, value_in_range=False, mapping="未收录"),
+                    "note": f"{name} 编码 {code} 未收录（后缀 {grade:02d}）"}
+        affix = dict(variant)
+        note = ""
+        if group == 12:
+            note = "内政类词条，不参与战斗"
+        elif not defn.get("supported", True):
+            note = f"{name} 已收录，引擎尚未支持"
+        elif affix["value"] is None:
+            note = f"{name} 编码 {code} 为品质 {affix['quality']} 档，实效待核"
         return {"affix": affix, "note": note}
 
 
@@ -284,8 +300,9 @@ def resolve_hero_row(hero: dict, tables: Tables) -> dict:
                          "why": res["why"], "slot": index + 1,
                          "candidates": res["candidates"]})
     gear = hero.get("gear")
-    if gear and not tables.treasure(gear["id"]):
-        gaps.append({"kind": "treasure", "id": gear["id"], "name": None,
+    treasure = tables.treasure(gear["id"]) if gear else None
+    if gear and (not treasure or not treasure.get("supported", True)):
+        gaps.append({"kind": "treasure", "id": gear["id"], "name": gear.get("name"),
                      "why": "本地引擎表缺此宝物或尚未适配特殊效果", "candidates": []})
     troop = tables.resolve_troop(hero.get("unit_id"), hero["hero_id"])
     if not troop["engine"]:
@@ -335,8 +352,9 @@ def collect_gaps(store, tables: Tables) -> dict:
                         item["sample"].append(f"{row['battle_id']}/{row['side']}")
             gear = hero.get("gear")
             if gear:
-                if not tables.treasure(gear["id"]):
-                    item = treasures.setdefault(gear["id"], {"count": 0, "sample": []})
+                treasure = tables.treasure(gear["id"])
+                if not treasure or not treasure.get("supported", True):
+                    item = treasures.setdefault(gear["id"], {"name": gear.get("name"), "count": 0, "sample": []})
                     item["count"] += 1
                     if len(item["sample"]) < 3:
                         item["sample"].append(f"{row['battle_id']}/{hero['name']}")

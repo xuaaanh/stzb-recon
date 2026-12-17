@@ -57,7 +57,7 @@ def _cmd_catalog(args: argparse.Namespace) -> int:
             json.dump(data, handle, ensure_ascii=False, indent=1)
         print(f"已写入 {args.out}（武将 {len(data.get('heroes', []))}、"
               f"战法 {len(data.get('skills', []))}、兵种 {len(data.get('troops', []))}、"
-              f"宝物 {len(data.get('treasures', []))}、词条 {len(data.get('affixes', {}))}）")
+              f"宝物 {len(data.get('treasures', []))}、词条 {len(data.get('affixes', {}))}、词条编码 {len(data.get('affixGrades', {}))}）")
         return 0
     print(json.dumps(data, ensure_ascii=False)[:2000])
     return 0
@@ -222,7 +222,7 @@ def _print_report(data: dict, tables: profiles.Tables, verbose: bool = False) ->
                 gear = hero.get("gear")
                 if gear:
                     affix = gear.get("affix")
-                    decoded = (f"组 {affix['group']} 序号 {affix['index']}" if affix
+                    decoded = (f"组 {affix['group']} 序号 {affix['index']} {affixes.grade_label(affix)}" if affix
                                else "没解出词条")
                     note = f"｜{gear['note']}" if gear.get("note") else ""
                     print(f"          宝物编码 {gear.get('code')} → {decoded}{note}")
@@ -266,7 +266,7 @@ def _cmd_gaps(args: argparse.Namespace) -> int:
     block("缺武将（引擎里没有：无法模拟）", gaps["heroes"])
     block("缺战法（引擎里没有：无法模拟）", gaps["skills"])
     block("兵种定不下来（无法模拟）", gaps["units"])
-    block("缺宝物（本地引擎表未收录）" if args.treasures else
+    block("宝物无法模拟（引擎未支持）" if args.treasures else
           "缺宝物（加 --treasures 看明细）",
           gaps["treasures"] if args.treasures else {})
     if gaps["notes"]:

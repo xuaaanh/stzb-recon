@@ -85,7 +85,7 @@ def hero_detail(hero: dict, position: int) -> str:
     gear = hero.get("gear")
     if gear:
         affix = gear.get("affix")
-        code = (f"（组 {affix['group']} 序 {affix['index']} 档 {affix.get('grade','?')}）" if affix
+        code = (f"（组 {affix['group']} 序 {affix['index']} 编码 {gear.get('code')} {affixes.grade_label(affix)}）" if affix
                 else f"（编码 {gear.get('code')}，{gear.get('note') or '没解出词条'}）")
         treasure = f"{treasure_cell(gear)}{code}"
     else:

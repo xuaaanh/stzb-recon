@@ -13,7 +13,7 @@
 import { createInterface } from 'node:readline';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { byFeatureId, registerGear } from './gear.ts';
+import { byFeatureId, matchesGearCode, registerGear } from './gear.ts';
 import { registerStepDefense } from './timing.ts';
 import { applySkillLevels, baseSkillId, hasAnchors, hasChainRefs, LEVEL1_RATIO } from './skillLevels.ts';
 
@@ -113,7 +113,7 @@ async function cmdCatalog(): Promise<unknown> {
       Object.entries(secondary.SECONDARY_TROOPS).map(([name, troop]: [string, any]) =>
         [name, secondary.FAMILY_TRAITS[troop.family] ?? []]),
     ),
-    /** 宝物（战斗类 40 件）：id / 名字 / 词条组 / 可锻造词条 */
+    /** 引擎可结算的宝物：id / 名字 / 词条组 / 可锻造词条 */
     treasures: (treasures.TREASURES as any[]).map((t) => ({
       id: t.id,
       name: t.name,
@@ -124,7 +124,7 @@ async function cmdCatalog(): Promise<unknown> {
       effects: t.effects.map((effect: any) => effect.name),
     })),
     /** 词条分组：组号 → [词条名]（序号从 1 起） */
-    affixGroups: {...treasures.AFFIX_GROUPS, ...byFeatureId},
+    affixGroups: byFeatureId,
     /** 词条区间：名字 → { min, max, unit } */
     affixes: Object.fromEntries(
       Object.entries(treasures.AFFIXES as Record<string, any>).map(([name, def]) => [
@@ -177,6 +177,12 @@ async function cmdSimulate(req: Req): Promise<unknown> {
         if (!def) problems.push(`缺宝物：${slot.treasure.treasureId} ← ${where}`);
         else if (slot.treasure.affix && !(def.affixPool ?? []).includes(slot.treasure.affix.name)) {
           problems.push(`宝物词条：${slot.treasure.affix.name} 不属于 ${def.name} ← ${where}`);
+        } else if (slot.treasure.affix && !Object.hasOwn(treasures.AFFIXES, slot.treasure.affix.name)) {
+          problems.push(`宝物词条：引擎尚未支持 ${slot.treasure.affix.name} ← ${where}`);
+        } else if (slot.treasure.code && (!slot.treasure.affix ||
+                   !matchesGearCode(slot.treasure.code, def.affixGroup, slot.treasure.affix.name) ||
+                   !Number.isFinite(slot.treasure.affix.value))) {
+          problems.push(`宝物词条编码或实效无效 ← ${where}`);
         }
       }
       if (slot.secondaryTroop && !secondaryDefs[slot.secondaryTroop]) {

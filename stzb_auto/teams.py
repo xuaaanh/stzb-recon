@@ -310,10 +310,13 @@ def _ask_treasure(tables: profiles.Tables, ask, tell, hero: dict) -> dict | None
         if not gear:
             tell(f"  {why}")
             continue
+        if not gear.get("supported", True):
+            tell(f"  {gear['name']}仅供查阅，引擎尚未支持，请换一件宝物")
+            continue
         limit = gear.get("maxLevel", 10)
         level = _ask_number(ask, tell, f"?   宝物等级（回车={limit}）: ", limit, 0, limit)
         treasure = {"treasureId": gear["id"], "level": level}
-        pool = list(gear.get("affixPool") or [])
+        pool = [n for n in gear.get("affixPool", []) if (tables.affix(n) or {}).get("supported", True)]
         while True:
             name = ask(f"?   锻造词条（{'、'.join(pool)}；回车=不锻）: ").strip()
             if not name:
