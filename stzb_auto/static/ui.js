@@ -316,7 +316,7 @@ function armyCard(r,t){
   '<p>'+esc(h.skills?.replaceAll("/"," / ")||"战法未知")+'</p><small>'+esc(h.unit||"兵种未知")+' · '+esc(traitText(h))+'</small><br>'+
   '<small>战报宝物 · '+esc(h.gear==="—"?"无":h.gear||"未知")+' · 红度来源 '+esc(r.redSource[i])+'</small></div>').join("")+'</div>';
  const order=r.group==="驻守"?" "+esc(r.index):"";
- const badge=(r.historical?"上次 · ":"")+groupLabels[r.group]+order;
+ const badge=(r.historical?"上次 "+esc(r.seen)+" · ":"")+groupLabels[r.group]+order;
  const meta=[r.relation,r.union,"部队 "+r.armyId,r.units,r.speedText,r.basis,r.battle?"战报 "+r.battle+" · "+r.owner+" · 战报兵力 "+r.troops:"阵容未知",time,r.timeSource,r.source].filter(Boolean);
  return '<details class="squad '+groupStyles[r.group]+'" data-key="'+esc(t.wid+"-"+r.armyId)+'">'+
   '<summary><span class="who"><b>'+esc(r.player)+'</b><small>'+badge+
@@ -326,12 +326,13 @@ function armyCard(r,t){
 }
 function tileCard(t,first,rows){
  const visible=rows.filter(r=>filter==="全部"||(r.historical?"上次记录":groupLabels[r.group])===filter);
- const meta=[t.info.owner,t.info.union,t.info.duran?"耐久 "+t.info.duran.join(" / "):"",visible.length+" 支"].filter(Boolean);
+ const meta=[t.info.owner,t.info.union,t.info.duran?"耐久 "+t.info.duran.join(" / "):"",t.incompleteMap&&!t.rows.length?"名单待同步":visible.length+" 支"].filter(Boolean);
  let out='<section class="tile"><div class="bar tileHead"><h3>'+esc(t.info.name||"地块")+' ('+t.x+', '+t.y+')</h3><small>'+esc(meta.join(" · "))+
   '</small><small class="right">'+(first?(state.pending?"接收中":"最新"):"快照")+' · '+esc(t.updated)+'</small></div>';
  if(t.truncated)out+='<p class="warn">连续点击，信息可能不完整。</p>';
  if(t.observed!=null)out+='<p>当时记录为驻守 '+esc(t.observed)+' 支、在途 '+esc(t.incoming)+' 支。仅列已收到的明细。</p>';
- if(!visible.length)out+='<p>'+(t.rows.length?"没有符合筛选的部队":first&&state.pending?"正在接收部队信息…":"未观测到本格部队")+'</p>';
+ if(t.incompleteMap)out+='<p class="warn">本轮尚未收到该区域的完整部队名单。请在游戏中移开地图再移回。标有「上次」的部队仅供参考。</p>';
+ if(!visible.length&&(!t.incompleteMap||t.rows.length))out+='<p>'+(t.rows.length?"没有符合筛选的部队":first&&state.pending?"正在接收部队信息…":"未观测到本格部队")+'</p>';
  return out+visible.map(r=>armyCard(r,t)).join("")+'</section>';
 }
 function showField(t){

@@ -34,6 +34,41 @@ class FieldTest(unittest.TestCase):
         body[21] = {"71056": [aid for aid, _ in units]}
         return when, False, watcher.MAP_ENTITIES, body
 
+    def test_restart_shows_only_last_snapshot_as_history_until_live_refresh(self):
+        unit = compact_row(7, self.w, self.w, 80, "1,21;")
+        unit[0] = 5
+        folder = self.path / "messages"
+        folder.mkdir()
+        body = self.snapshot(90, [(1, unit), (2, unit)])[3]
+        body[1] = {"7": ["旧记录"]}
+        (folder / "0x13A2.jsonl").write_text(json.dumps({"t":90, "body":body})+"\n", encoding="utf8")
+        removal = entities(91, [])[3] + [None]*14
+        removal[7], removal[20] = [2], [2,71056]
+        (folder / "0x13A4.jsonl").write_text(json.dumps({"t":91, "body":removal})+"\n", encoding="utf8")
+        self.app.track.load_players(self.path)
+        self.assertFalse(self.app.track.latest)
+        rows = self.feed((100, True, 21, [1135,893]))
+        self.assertTrue(self.app.tile["incompleteMap"])
+        self.assertEqual([(r["armyId"],r["player"],r["historical"]) for r in rows], [(1,"旧记录",True)])
+        self.assertEqual(self.db.db.execute("SELECT count(*) FROM army_history").fetchone()[0], 0)
+        rows = self.feed(self.snapshot(105, [(1, unit)]))
+        self.assertFalse(self.app.tile["incompleteMap"])
+        self.assertFalse(rows[0]["historical"])
+        self.assertEqual(self.feed(self.snapshot(106, [])), [])
+        self.assertEqual(self.feed((107, True, 21, [1135,893])), [])
+
+    def test_scoped_delta_before_first_snapshot_not_lost_on_click(self):
+        unit = compact_row(7, self.w, self.w, 80, "1,21;")
+        unit[0] = 6
+        body = entities(95, [(3,unit)])[3] + [None]*14
+        body[20] = [2,71056]
+        rows = self.feed((95,False,watcher.TILE_ENTITIES,body), (100,True,21,[1135,893]))
+        self.assertEqual([r["armyId"] for r in rows], [3])
+        self.assertFalse(rows[0]["historical"])
+        self.assertTrue(self.app.tile["incompleteMap"])
+        self.assertEqual(self.feed(self.snapshot(101, [])), [])
+        self.assertFalse(self.app.tile["incompleteMap"])
+
     def test_map_before_click_replaces_stack_without_history(self):
         w = self.w
         def guard(wid):

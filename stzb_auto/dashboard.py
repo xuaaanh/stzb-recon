@@ -294,7 +294,7 @@ class Dashboard:
                              "redSource": [h.get("redness_src") for h in heroes],
                              "troops": sum(h["troops"] for h in heroes) if heroes else None})
         observed = click.observed_count
-        tile = {"wid": click.wid, "union": self.union_of(self.player), "id": click.at, "x": click.x, "y": click.y, "time": click.clock,
+        tile = {"incompleteMap": click.incomplete_map, "wid": click.wid, "union": self.union_of(self.player), "id": click.at, "x": click.x, "y": click.y, "time": click.clock,
                      "observed": observed, "incoming": click.observed_incoming, "updated": watcher.clock(click.last),
                      "info": click.tile or {}, "rows": rows, "stale": stale and all(r["historical"] for r in rows),
                      "truncated": click.truncated}
@@ -325,7 +325,7 @@ class Dashboard:
                 self.auto = self.partial = None
         for block in reversed(self.blocks.values()):
             for row in sorted(block.tile["rows"], key=lambda r: bool(r["historical"])):
-                if not row["battle"] or row["relation"] in ("本人", "盟友"):
+                if (row["historical"] and not self.replay) or not row["battle"] or row["relation"] in ("本人", "盟友"):
                     continue
                 if "record" in row and "monte" in row and "total" not in row["monte"]:
                     continue

@@ -60,6 +60,7 @@ class Click:
     observed_count: int | None = None
     observed_incoming: int | None = None
     history_ids: set[int] = field(default_factory=set)
+    incomplete_map: bool = False
 
     @property
     def clock(self) -> str:
@@ -71,7 +72,7 @@ class Click:
 
     def observations(self):
         """点击前的地图明细已单独入库，不能在重复点击时重复写流水。"""
-        return (one for one in self.armies.values() if one.seen_at >= self.at)
+        return (one for one in self.armies.values() if not one.stale and one.seen_at >= self.at)
 
     def due(self, now: float) -> bool:
         elapsed, quiet = now - self.at, now - self.last
@@ -138,6 +139,8 @@ class Watcher:
         self.blocks: dict[int, set[int]] = {}
         self.removed: dict[int, float] = {}
         self.last_request = None
+        self.previous_map: dict[int, stack.Army] = {}
+        self.full_blocks: set[int] = set()
 
     # ---- 收帧 -----------------------------------------------------------
 
@@ -176,9 +179,10 @@ class Watcher:
             self.finished.append(self.click)
         x, y = body
         self.click = Click(wid=x * 10000 + y, x=x, y=y, at=when, last=when)
-        # 地图通常先于点击下发。只从当前视野的分区名单重建，不能沿用上次点击的栈。
-        for aid in self.blocks.get(_block(self.click.wid), ()):
-            one = self.latest.get(aid)
+        key = _block(self.click.wid)
+        self.click.incomplete_map = self.live_map and key not in self.full_blocks
+        for aid in self.blocks.get(key, ()):
+            one = self.latest.get(aid) or self.previous_map.get(aid)
             if one and one.seen_at <= when and stack.classify(one, self.click.wid, when):
                 self.click.armies[aid] = replace(one)
 
@@ -193,6 +197,9 @@ class Watcher:
             for key, ids in blocks.items():
                 lost.update(self.blocks.get(key, set()) - ids)
             self.blocks = blocks
+            self.full_blocks = set(blocks)
+            if click and _block(click.wid) in blocks:
+                click.incomplete_map = False
             # 首个完整批次之前也可能已收到零散的本格驻守。
             for aid, one in self.latest.items():
                 if one.home == one.target and _block(one.home) in blocks and aid not in blocks[_block(one.home)]:
@@ -204,14 +211,16 @@ class Watcher:
                 lost = {int(i) for i in body[7] if str(i).isdigit()}
                 if key in self.blocks:
                     self.blocks[key].difference_update(lost)
-            if key in self.blocks:
-                self.blocks[key].update(int(i) for i, row in body[6].items()
+            # 重启后游戏可能只推分区增量。即使尚无全量，也要记住点击前的更新。
+            if type(key) is int and key > 0:
+                self.blocks.setdefault(key, set()).update(int(i) for i, row in body[6].items()
                                         if str(i).isdigit() and isinstance(row, list) and row)
         for aid in lost:
             # 行军可能跨分区，离开一个分区不代表已经消失。
             if any(aid in ids for ids in self.blocks.values()):
                 continue
             self.latest.pop(aid, None)
+            self.previous_map.pop(aid, None)
             if click:
                 click.armies.pop(aid, None)
             self.removed[aid] = when
@@ -277,7 +286,7 @@ class Watcher:
             one.prior_units_key = units
 
     def load_players(self, folder):
-        """按时间重建识别线索。历史帧不进入本轮视野、名单和位置。"""
+        """重建识别线索，独立保存最后一份完整视野及后续增量作为历史参考。"""
         def records_for(mid):
             path = Path(folder) / "messages" / f"0x{mid:04X}.jsonl"
             if not path.is_file():
@@ -292,6 +301,7 @@ class Watcher:
                             and isinstance(record.get("t"), (float, int))):
                         yield record["t"], mid, record.get("body")
 
+        previous = Watcher(live_map=True) if self.live_map else None
         streams = (records_for(mid) for mid in (MAP_ENTITIES, TILE_ENTITIES, ONE_ARMY, 0xA, 0x5C))
         for when, mid, body in heapq.merge(*streams, key=lambda item: item[0]):
             if mid in (0xA, 0x5C):
@@ -302,9 +312,20 @@ class Watcher:
                     self._unit_hint(one)
             elif isinstance(body, list):
                 self._players(body, when)
+                if previous and len(body) > 6 and isinstance(body[6], dict):
+                    previous._map_update(None, body, when, mid)
                 for one in self._map_armies(body, when, mid):
                     self._unit_hint(one)
+                    if previous and one.id:
+                        previous.latest[one.id] = one
                 self.links.events(body)
+        if previous:
+            self.blocks = {k: ids for k, ids in previous.blocks.items() if k in previous.full_blocks}
+            for ids in self.blocks.values():
+                for aid in ids:
+                    one = previous.latest.get(aid)
+                    if one:
+                        self.previous_map[aid] = replace(one, stale=True, name=self.names.get(one.user, ""))
         self.names.clear()
 
     def _keep(self, click: Click | None, one: stack.Army) -> None:
@@ -312,6 +333,7 @@ class Watcher:
             return
         self._unit_hint(one)
         self.removed.pop(one.id, None)
+        self.previous_map.pop(one.id, None)
         one.name = one.name or self.names.get(one.user or 0, "")
         self.latest[one.id] = one
         if click is None:
@@ -319,6 +341,8 @@ class Watcher:
             return
         held = click.armies.get(one.id)
         # 同一点击窗口内也可能由行军转驻守。合并前先保留位置变化的证据。
+        if held and held.stale:
+            held = None
         if held and (held.home,held.target) != (one.home,one.target):
             self.pending.append(held)
             held = None
@@ -327,7 +351,8 @@ class Watcher:
 
     def persist_pending(self, db, follow=None):
         """点击间的更新也进库，保留实际接收时刻，不能当成本次点击响应。"""
-        if not self.pending and not self.removed:
+        completed = bool(follow and follow.incomplete_map and _block(follow.wid) in self.full_blocks)
+        if not self.pending and not self.removed and not completed:
             return False
         updates, self.pending = self.pending, []
         removed, self.removed = self.removed, {}
@@ -335,7 +360,9 @@ class Watcher:
             db.put_armies(updates)
         if not follow or self.click or self.finished:
             return False
-        changed = False
+        if completed:
+            follow.incomplete_map = False
+        changed = completed
         nearby = {follow.wid}
         for one in updates:
             if one.seen_at < follow.at:
