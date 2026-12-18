@@ -52,6 +52,60 @@ class ArmyLinksTest(unittest.TestCase):
         one.name = player
         return self.library.resolve(one)
 
+    def save_frames(self, *frames):
+        folder = self.path / "messages"
+        folder.mkdir(exist_ok=True)
+        for t, client, mid, body in frames:
+            if mid == watcher.TILE_ENTITIES and isinstance(body[1], dict):
+                body[1]["7"] = ["测试丨角色甲"]
+            with (folder / f"0x{mid:04X}.jsonl").open("a", encoding="utf8") as f:
+                f.write(json.dumps(dict(t=t, body=body, d="C" if client else "S")) + "\n")
+        return self.db.ingest(self.path, support.tables())["slot_changes"]
+
+    def test_persistent_slot_survives_restart_speed_and_old_cursor(self):
+        self.assertEqual(self.save_frames(march(T-20, 30, classes="233"), battle()), 1)
+        self.assertEqual(self.save_frames(), 0)
+        from stzb_auto.store import Store
+        with Store(self.db.path) as reopened:
+            reopened._tables = support.tables()
+            self.library = resolver.Library(reopened)
+            self.track.feed(*march(T+10, 300, classes="233"))
+            self.track.feed(*march(T+400, 20, classes="323"))
+            self.assertTrue(self.track.latest[123].slot.warning)
+            result = self.resolve("测试丨角色甲")
+            self.assertIn("槽位 ID", result["basis"])
+            self.assertEqual(result["profile"]["battle_id"], 6274068)
+            self.assertIsNone(reopened.slot_lineup(8, 123, "测试丨角色甲"))
+            self.assertIsNone(reopened.slot_lineup(7, 123, "其他人"))
+            self.track.feed(*march(T+500, 20, classes="113"))
+            self.assertIn("兵种已变化", self.resolve("测试丨角色甲")["why"])
+        self.save_frames(march(T+500, 20, classes="113"), march(T+600, 20, classes="233"))
+        self.assertIsNone(self.db.slot_lineup(7, 123, "测试丨角色甲"))
+
+    def test_arrival_inference_retracted_on_late_duplicate(self):
+        frame = march(T-20, 20, target=6860378, classes="233", state=1)
+        self.save_frames(frame)
+        self.assertEqual(self.db.slot_lineup(7, 123, "测试丨角色甲")["source"], "到达推测")
+        row = frame[3][6]["123"]
+        self.save_frames(entities(T-10, [(456, row)]))
+        self.assertIsNone(self.db.slot_lineup(7, 123, "测试丨角色甲"))
+        self.assertIsNone(self.db.slot_lineup(7, 456, "测试丨角色甲"))
+        self.save_frames(battle())
+        self.assertEqual(self.db.slot_lineup(7, 123, "测试丨角色甲")["source"], "交战")
+
+    def test_instance_link_and_same_classes_replacement(self):
+        raw = dict(battle_id=6274068, time=T, wid=6860378, attack_name="测试丨角色甲",
+                   defend_name="样例丁队", attack_idu="0,11,12,13,0", attack_hero_type="0,23,32,23,")
+        self.save_frames(march(T-10, 30, classes="233"), detail(T+1, (11,12,13), 19000, classes="233"),
+                         (T+2, False, 92, [raw]))
+        self.assertEqual(self.db.slot_lineup(7, 123, "测试丨角色甲")["source"], "实例")
+        self.track.feed(*detail(T+3, (11,12,13), 19000, classes="233"))
+        self.assertIn("历史实例", self.resolve("测试丨角色甲")["basis"])
+        self.track.feed(*detail(T+4, (21,22,23), 19000, classes="233"))
+        self.assertIsNone(self.resolve("测试丨角色甲")["profile"])
+        self.save_frames(detail(T+5, (21,22,23), 19000, classes="233"))
+        self.assertIsNone(self.db.slot_lineup(7, 123, "测试丨角色甲"))
+
     def test_event_selects_correct_side_and_battle_over_newer_same_classes(self):
         attack = march(T-20, 30, classes="233")[3][6]["123"]
         defend = march(T-20, 30, classes="113", user=9)[3][6]["123"]

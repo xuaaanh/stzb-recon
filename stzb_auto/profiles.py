@@ -75,7 +75,10 @@ class Tables:
         """先读 `state/catalog.json`，没有就现场问桥要（两者内容都由引擎生成）。"""
         target = Path(path or paths.STATE_DIR / "catalog.json")
         if target.is_file():
-            return cls.from_dict(json.loads(target.read_text(encoding="utf-8")))
+            data = json.loads(target.read_text(encoding="utf-8"))
+            # 旧目录没有典藏等级上限，自动加载时向当前引擎刷新。显式指定的离线表仍可用。
+            if path is not None or all("maxLevel" in s for s in data.get("skills", [])):
+                return cls.from_dict(data)
         from . import bridge
 
         return cls.from_dict(bridge.shared().catalog())

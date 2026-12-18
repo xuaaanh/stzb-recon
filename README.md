@@ -4,6 +4,15 @@
 
 [下载 Windows x64 客户端](https://github.com/xuaaanh/stzb-recon/releases/latest) · [版本记录](https://github.com/xuaaanh/stzb-recon/releases)
 
+## 率土助手 v1.3.0
+
+- 战场新增「显示出发」开关，默认隐藏出发部队。查看盟友的出发部队需同时打开两个开关。
+- 本地保存玩家和部队 ID 对应的阵容，重启后仍可匹配。自动回填已有抓包中的关联，按到达时间等信息推测的阵容会单独标明。速度变化只提醒，兵种变化后重新核对。
+- 支持 14 个典藏战法的 11～15 级，河内世泽的八个子战法同步成长。15 级河内世泽按 40.5% 发动率计算，其他未实测的高等级数值按成长规律推算。
+- 修正「正始之变」提前生效的问题。首次累计达到 15 次伤害后，仅下一回合生效，每场只触发一次。
+
+更新前建议备份 state 和 teams 目录。首次同步会读取已有抓包，可能比平时稍慢。
+
 ## 第一次使用
 
 **实时看地块、同步新战报**需要先安装一次 Wireshark 和 Npcap。助手启动监听前会检查这两项，缺少组件时显示安装引导。点「下载安装」打开 Wireshark 官方下载页。装好后无需单独运行 Wireshark。
@@ -114,6 +123,7 @@
 ```powershell
 git clone https://github.com/xuaaanh/stzb-battle-sim.git ../stzb-battle-sim
 git -C ../stzb-battle-sim checkout caa64af5746f8e4a965336ef930a9ba99ada3145
+git -C ../stzb-battle-sim apply (Resolve-Path ./engine/zhengshi.patch).Path
 npm ci --prefix ../stzb-battle-sim
 $env:STZB_ENGINE_PATH = (Resolve-Path ../stzb-battle-sim).Path
 

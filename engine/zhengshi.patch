@@ -1,0 +1,48 @@
+diff --git a/src/engine/action.ts b/src/engine/action.ts
+index e82141a..f68d981 100644
+--- a/src/engine/action.ts
++++ b/src/engine/action.ts
+@@ -4508,3 +4508,5 @@ function recastWindowActive(
+   const until = ctx.skillRecastWindows?.get(`${caster.general.id}:${skill.id}`);
+-  return until != null && ctx.currentRound <= until;
++  // 达标时立即登记截止回合，重复发动只从下一回合开始。
++  return until != null && ctx.currentRound > until - skill.enemyDamageThreshold.windowRounds
++    && ctx.currentRound <= until;
+ }
+diff --git a/tests/recast_cast_hooks.test.ts b/tests/recast_cast_hooks.test.ts
+index b50b934..db62dc6 100644
+--- a/tests/recast_cast_hooks.test.ts
++++ b/tests/recast_cast_hooks.test.ts
+@@ -21,3 +21,3 @@ import { describe, it, expect } from 'vitest';
+ import { Rng } from '../src/engine/rng';
+-import { inflictStatus, triggerActiveSkill, type CombatContext } from '../src/engine/action';
++import { applyDamage, inflictStatus, triggerActiveSkill, type CombatContext } from '../src/engine/action';
+ import { SKILL_REGISTRY } from '../src/data/skills';
+@@ -206 +206,27 @@ describe('再次发动 = 一次真实发动（钩子链全走）', () => {
+ });
++
++it('正始之变只在首次累计 15 次伤害的下一回合生效，整场不重开', () => {
++  const { ctx, caster, foes } = scene({ withRecast: false });
++  ctx.myTeam[1].general.commandSkillIds = ['zhengshi_zhibian'];
++  const hit = () => applyDamage(ctx, caster, 1, foes[0], 'physical', 'basic');
++  const checkCast = (expected: number) => {
++    const before = casts(ctx, MAIN_ACTIVE.id).length;
++    cast(ctx, caster, foes);
++    expect(casts(ctx, MAIN_ACTIVE.id).length - before).toBe(expected);
++  };
++  for (let i = 0; i < 14; i++) hit();
++  expect(ctx.pendingRoundOutputs ?? []).toHaveLength(0);
++  hit();
++  expect(ctx.pendingRoundOutputs).toMatchObject([{ atRound: 2, skillId: 'zhengshi_zhibian' }]);
++  checkCast(1);
++  ctx.currentRound = 2;
++  checkCast(2);
++  checkCast(2);
++  ctx.currentRound = 3;
++  checkCast(1);
++  ctx.pendingRoundOutputs = [];
++  for (let i = 0; i < 15; i++) hit();
++  expect(ctx.pendingRoundOutputs).toHaveLength(0);
++  ctx.currentRound = 4;
++  checkCast(1);
++});

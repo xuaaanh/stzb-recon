@@ -15,7 +15,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { byFeatureId, matchesGearCode, registerGear } from './gear.ts';
 import { registerStepDefense } from './timing.ts';
-import { applySkillLevels, baseSkillId, hasAnchors, hasChainRefs, LEVEL1_RATIO } from './skillLevels.ts';
+import { maxSkillLevel, applySkillLevels, baseSkillId, hasAnchors, hasChainRefs, LEVEL1_RATIO } from './skillLevels.ts';
 
 const ENGINE = process.env.STZB_ENGINE_PATH ?? '';
 
@@ -97,7 +97,7 @@ async function cmdCatalog(): Promise<unknown> {
   const mainIds: Set<string> = heroes.MAIN_SKILL_IDS;
   const learnable = Object.values(skills.SKILL_REGISTRY as Record<string, any>)
     .filter((s) => s && !mainIds.has(s.id) && !String(s.id).includes('@'))
-    .map((s) => ({ id: s.id, name: s.name, type: s.type }))
+    .map((s) => ({ id: s.id, name: s.name, type: s.type, maxLevel: maxSkillLevel(s.id) }))
     .sort((a, b) => String(a.name).localeCompare(String(b.name), 'zh'));
   return {
     heroes: (heroes.SLOTTED_HEROES as any[]).map((h) =>

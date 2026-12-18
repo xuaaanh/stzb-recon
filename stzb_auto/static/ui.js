@@ -172,7 +172,7 @@ function go(next){
  });
  $("compute").hidden=!["field","sim"].includes(page);
  $("measure").textContent=page==="field"?"测算最新地块驻守":"开始模拟";
- $("rule").textContent=page==="field"?"批量测算最新地块的驻守，排除盟友与本人。双方按等级和红度满编，平局不计胜。":"胜率 = 胜场 ÷ 总场次，平局不计胜。面和心阋按等级计算，其余战法默认满级。余点按指定方向分配，未指定时按武将缓存或推荐值补齐。";
+ $("rule").textContent=page==="field"?"批量测算最新地块的驻守，排除盟友与本人。双方按等级和红度满编，平局不计胜。":"胜率 = 胜场 ÷ 总场次，平局不计胜。面和心阋按等级计算，典藏战法支持 11～15 级，其余默认按 10 级计算。余点按指定方向分配，未指定时按武将缓存或推荐值补齐。";
  renderChoices();
  if(page==="sim")preview();
 }
@@ -331,7 +331,7 @@ function tileCard(t,first,rows){
   '</small><small class="right">'+(first?(state.pending?"接收中":"最新"):"快照")+' · '+esc(t.updated)+'</small></div>';
  if(t.truncated)out+='<p class="warn">连续点击，信息可能不完整。</p>';
  if(t.observed!=null)out+='<p>当时记录为驻守 '+esc(t.observed)+' 支、在途 '+esc(t.incoming)+' 支。仅列已收到的明细。</p>';
- if(!visible.length)out+='<p>'+(rows.length?"没有符合筛选的部队":t.rows.length?"仅观测到友方部队，已隐藏":first&&state.pending?"正在接收部队信息…":"未观测到本格部队")+'</p>';
+ if(!visible.length)out+='<p>'+(t.rows.length?"没有符合筛选的部队":first&&state.pending?"正在接收部队信息…":"未观测到本格部队")+'</p>';
  return out+visible.map(r=>armyCard(r,t)).join("")+'</section>';
 }
 function showField(t){
@@ -345,7 +345,10 @@ function showField(t){
  $("subtitle").textContent=state.revision==null?"当前服务为旧版，请退出后重新启动网页。":t?"新地块置顶，旧地块保留观测快照。点击队伍查看战法与测算详情。":"";
  const all=tiles.flatMap(tile=>tile.rows), allies=all.filter(friendly);
  $("allyCount").textContent=t?"("+allies.length+")":"";
- const byTile=tiles.map(tile=>$("showAllies").checked?tile.rows:tile.rows.filter(r=>!friendly(r)));
+ const outgoing=r=>r.group==="出发";
+ $("outgoingCount").textContent=t?"("+all.filter(outgoing).length+")":"";
+ const showAllies=$("showAllies").checked, showOutgoing=$("showOutgoing").checked;
+ const byTile=tiles.map(tile=>tile.rows.filter(r=>(showAllies||!friendly(r))&&(showOutgoing||!outgoing(r))));
  const rows=byTile.flat(),fresh=rows.filter(r=>!r.historical);
  const options=[["全部",rows],...Object.entries(groupLabels).map(([key,name])=>[name,fresh.filter(r=>r.group===key)])];
  if(rows.length>fresh.length)options.push(["上次记录",rows.filter(r=>r.historical)]);
@@ -369,8 +372,10 @@ function showField(t){
  });
  updateTimers();
 }
-$("showAllies").checked=false;
-$("showAllies").onchange=()=>{if(state)showField(state.tile)};
+for(const id of ["showAllies","showOutgoing"]){
+ $(id).checked=false;
+ $(id).onchange=()=>{if(state)showField(state.tile)};
+}
 act("filters",e=>{
  const b=e.target.closest("button");
  if(!b)return;
@@ -694,6 +699,7 @@ function editor(team,enemy=false,editing=false,temporary=null,candidate=null){
   direction.oninput=()=>directions.set(el("hero").value,direction.value);
   el("hero").oninput=()=>{direction.value=directions.get(el("hero").value)||""};
   function budget(){
+   for(const k of [0,1])el("l"+k).max=lookup(catalog.skills,el("s"+k).value)?.maxLevel??10;
    const h=hero(el("hero").value);
    const latest=!enemy&&!temporary&&!lists.variantTeams.includes(original)&&lists.levels[h?.id];
    const level=el("level");

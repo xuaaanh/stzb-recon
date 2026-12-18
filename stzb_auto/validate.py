@@ -11,7 +11,7 @@
     学习战法超过 2 个 / 同一个战法填了两遍 / 主战法重复填 / 加点方向无效
 
 警告（照样算，但要把话说清楚）只针对**引擎会静默改掉**的输入：
-    等级超出引擎 40~50（按边界算）、红度超出 0~5、战法等级超出 1~10、
+    等级超出引擎 40~50（按边界算）、红度超出 0~5、战法等级超出 1~10（典藏 1~15）、
     词条数值不在官方区间（照原值算）。
 
 口径来源：PLAN §4.5 的表格（缺/异常时怎么办）与 §4.6（未知 id 必须整批报错）。
@@ -163,7 +163,8 @@ def _check_skills(slot: dict, where: str, hero: dict | None,
                 "skill", f"缺战法：{skill_id} ← {where} 第{number}槽（等级写在 level 字段，"
                          f"不要拼在 id 里）"))
             continue
-        if not tables.skill(skill_id):
+        definition = tables.skill(skill_id)
+        if not definition:
             report.errors.append(Issue(
                 "skill", f"缺战法：{skill_id} ← {where} 第{number}槽（引擎战法表里没有）"))
             continue
@@ -178,10 +179,10 @@ def _check_skills(slot: dict, where: str, hero: dict | None,
         seen.add(skill_id)
         level = skill.get("level", 10)
         value = _number(level)
-        low, high = SKILL_LEVEL_RANGE
+        low, high = 1, definition.get("maxLevel", 10)
         if value is None:
             report.warnings.append(Issue(
-                "skill", f"{where} 第{number}槽没填战法等级，引擎按 {high} 级算"))
+                "skill", f"{where} 第{number}槽没填战法等级，引擎按 10 级算"))
         elif not low <= value <= high:
             clamped = min(high, max(low, value))
             report.warnings.append(Issue(

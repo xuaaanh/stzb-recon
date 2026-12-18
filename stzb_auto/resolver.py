@@ -17,6 +17,7 @@
 
 from __future__ import annotations
 
+from . import slot_history
 from .vendor import gamedata, lineups
 
 #: 一次最多给几个候选（第一个是主推断）
@@ -70,6 +71,25 @@ class Library:
             "profile": None,
             "why": "",
         }
+        slot = one.slot
+        live = slot and (slot.user, slot.army) == (one.user, one.id)
+        signature = slot_history.signature(one)
+        if one.user and one.id and one.name and signature:
+            saved = self.store.slot_lineup(one.user, one.id, one.name)
+            if saved and one.seen_at and int(saved["verified"]) > int(one.seen_at):
+                saved = None
+            # 当前直接证据优先。原始日志轮转后，仍可用已存的同一组三将实例。
+            if live and (slot.battle or (slot.instances and (
+                    (slot.reports or {}).get(one.name) or not saved
+                    or saved["instances"] != ",".join(map(str, slot.instances))))):
+                return self._resolve_slot(one, result)
+            if saved:
+                if saved["classes"] != signature or (ids and saved["units"] != one.units_key):
+                    result["why"] = "该槽位兵种已变化，等待新战报核对"
+                    return result
+                if not (live and slot.previous and slot.previous.at > saved["verified"]):
+                    return self._linked_profile(one, result, saved["bid"], saved["side"],
+                                                "槽位 ID 历史" + saved["source"])
         if not ids and one.units:
             return self._resolve_classes(one, result)
         if len(ids) != 3 or not all(ids):
@@ -141,23 +161,27 @@ class Library:
         if not link:
             result["why"] = "该部队三将实例暂无匹配战报"
             return result
-        report = self.store.report(link.bid)
+        return self._linked_profile(one, result, link.bid, link.side, basis, link)
+
+    def _linked_profile(self, one, result, bid, side, basis, link=None):
+        report = self.store.report(bid)
         if not report:
-            result["why"] = f"部队已关联战报 {link.bid}，等待战报入库"
+            result["why"] = f"部队已关联战报 {bid}，等待战报入库"
             return result
-        heroes = report["sides"][link.side]
+        heroes = report["sides"][side]
         units = sorted(h["unit_id"] for h in heroes if h.get("unit_id"))
         key = ",".join(map(str, units))
-        if (not one.name or report[link.side + "_name"] != one.name
-                or (report["time"], report["wid"]) != (link.at, link.wid)
-                or _classes(key) != tuple(sorted(one.units))):
+        if (not one.name or report[side + "_name"] != one.name
+                or (link and (report["time"], report["wid"]) != (link.at, link.wid))
+                or not _classes(key) or slot_history.classes(key) != slot_history.signature(one)
+                or (one.unit_ids and key != one.units_key)):
             result["why"] = "部队关联战报与当前玩家、时间、地块或阵容不符，待核对"
             return result
         if not self.store.playable(heroes):
-            result["why"] = f"部队已关联战报 {link.bid}，未匹配到可测算的五星阵容"
+            result["why"] = f"部队已关联战报 {bid}，未匹配到可测算的五星阵容"
             return result
         lineup = tuple(sorted(h["name"] for h in heroes))
-        profile = dict(battle_id=link.bid, side=link.side, player=one.name, at=link.at, heroes=heroes)
+        profile = dict(battle_id=bid, side=side, player=one.name, at=report["time"], heroes=heroes)
         result.update(candidates=[(lineup, 0, basis)], basis=basis, profile=profile)
         return result
 

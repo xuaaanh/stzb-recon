@@ -136,7 +136,7 @@ def run(args):
         level = float(os.getenv("STZB_LEVEL1_RATIO","1"))
     except ValueError:
         level = 1
-    setting = f"战法一级系数 {level:g}" if 0 < level < 1 else "战法默认满级"
+    setting = f"战法一级系数 {level:g}" if 0 < level < 1 else "战法默认 10 级，典藏 11～15 级按实际等级"
     setting += "（面和心阋依等级） · 战报词条按档表推定"
     data = dict(player=args.player,runs=args.runs,setting=setting,summary=totals,
                 rows=valid,skipped=skipped)

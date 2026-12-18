@@ -308,12 +308,12 @@ footer{justify-content:space-between;padding:10px 0 28px}
  #result td b{font-size:16px}
 }
 
-.allySwitch{display:inline-flex;align-items:center;gap:7px;color:var(--ink);cursor:pointer;white-space:nowrap}
-#allyCount{color:var(--muted)}
-#showAllies{appearance:none;width:33px;height:19px;display:grid;align-items:center;margin:0;border-radius:20px;background:var(--border);border:0;padding:3px;cursor:pointer}
-#showAllies:before{content:"";width:13px;height:13px;background:var(--paper);border-radius:50%}
-#showAllies:checked{background:var(--primary)}
-#showAllies:checked:before{transform:translateX(14px)}
+.fieldSwitch{display:inline-flex;align-items:center;gap:7px;color:var(--ink);cursor:pointer;white-space:nowrap}
+.fieldSwitch span{color:var(--muted)}
+.fieldSwitch input{appearance:none;width:33px;height:19px;display:grid;align-items:center;margin:0;border-radius:20px;background:var(--border);border:0;padding:3px;cursor:pointer}
+.fieldSwitch input:before{content:"";width:13px;height:13px;background:var(--paper);border-radius:50%}
+.fieldSwitch input:checked{background:var(--primary)}
+.fieldSwitch input:checked:before{transform:translateX(14px)}
 .relation{font-size:13px;color:var(--muted);overflow-wrap:anywhere}
 .relation.opponent{color:var(--red)}
 .relation.ally{color:var(--green)}

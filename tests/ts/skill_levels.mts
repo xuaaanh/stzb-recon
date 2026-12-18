@@ -12,7 +12,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { registerStepDefense } from '../../engine/timing.ts';
 import {
-  LEVEL1_RATIO,
+  CLASSICS, LEVEL1_RATIO,
   applySkillLevels,
   baseSkillId,
   levelAnchorsOf,
@@ -192,6 +192,30 @@ if (SCALED) {
   check(!registry['heneishize@3'], '默认模式不该造河内世泽变体');
   check(huanBase === JSON.stringify(registry.heneishize), '默认模式原条目也不该动');
 }
+
+for (const level of [11, 12, 13, 14, 15]) {
+  const generals = [...CLASSICS].map(id => unit(id, level));
+  applySkillLevels(generals, registry);
+  for (const id of CLASSICS) {
+    const variant = registry[id + '@' + level];
+    check(!!variant, id + ' 未生成典藏变体');
+    if (!['heneishize', 'dangyangqiao'].includes(id)) {
+      check(variant.triggerRate === registry[id].triggerRate, id + ' 固定发动率被更改');
+    }
+  }
+  const parent = registry['heneishize@' + level];
+  check(near(parent.triggerRate, [0.361, 0.372, 0.383, 0.394, 0.405][level - 11]), '河内世泽发动率');
+  const children = parent.chainSkillPickGroups.flatMap((g: any) => g.skillIds);
+  check(children.length === 8 && children.every((id: string) => id.endsWith('@' + level)), '子战法等级');
+  check(near(registry['luolei@' + level].output[0].rate, 148 * (level + 8) / 18), '落雷伤害率');
+}
+check(near(registry['dangyangqiao@15'].triggerRate, 0.483), '当阳桥发动率');
+check(registry['renzhonglvbu@15'].output[2].status.amount === -2, '人中吕布射程');
+check(registry['zhengshi_zhibian@15'].enemyDamageThreshold.count === 15, '正始之变门槛');
+const normal = unit('luolei', 15), over = unit('heneishize', 16);
+applySkillLevels([normal, over], registry);
+check(normal.activeSkillIds[0] === 'luolei' && over.activeSkillIds[0] === 'heneishize@15', '等级上限');
+check(huanBase === JSON.stringify(registry.heneishize), '典藏升级污染十级原表');
 
 if (problems.length > 0) {
   console.error(`✗ ${problems.length} 项不通过（mode=${mode}, ratio=${LEVEL1_RATIO}）：`);

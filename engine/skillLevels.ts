@@ -39,7 +39,40 @@ export interface LevelCurve {
 }
 
 export const LEVEL_MIN = 1;
-export const LEVEL_MAX = 10;
+export const LEVEL_MAX = 10; // 原始战法表的基准等级
+// 官网 skillCategory=DIANCANG。普通子战法只在典藏战法链内继承高等级。
+export const CLASSICS = new Set([
+  'heneishize', 'taoyuanjieyi', 'xiaoxiong', 'fengyiting',
+  'sishuiguan', 'renzhonglvbu', 'dingzujiangdong', 'danqijiuzhu',
+  'dangyangqiao', 'weizhen_xiaoyao', 'zhengshi_zhibian', 'huoshaolianying',
+  'dingjunshan', 'qiqin_qizong',
+]);
+export const maxSkillLevel = (id: string) => CLASSICS.has(id) ? 15 : LEVEL_MAX;
+
+// 觉醒后每级增加十级效果的 1/18，不受低等级兼容模式影响。
+function awaken(def: any, level: number): void {
+  const factor = (level + 8) / 18;
+  for (const { path, v10 } of scalableFields(def)) {
+    // 人中吕布固定射程和减伤，定军山固定标记及满概率，七擒七纵固定大幅减伤。
+    if (def.id === 'renzhonglvbu' && path.includes('.status.')) continue;
+    if (def.id === 'dingjunshan' || (def.id === 'qiqin_qizong' && path.endsWith('.rate'))) continue;
+    patchPath(def, path, v10 * factor);
+  }
+  function scaleCoefficients(node: any): void {
+    if (!node || typeof node !== 'object') return;
+    if (typeof node.growthRate === 'number') node.growthRate *= factor;
+    if (typeof node.snipeChance === 'number') node.snipeChance = Math.min(1, node.snipeChance * factor);
+    for (const value of Object.values(node)) scaleCoefficients(value);
+  }
+  scaleCoefficients(def);
+  if (def.id === 'xiaoxiong') def.roundStartRepeat.output[0].chance = Math.min(1, 0.9 * factor);
+  if (def.id === 'qiqin_qizong') def.instanceGuard.rate *= factor;
+  // 1 级均为 25%，10 级分别为 35% 和 40%。按千分位向下截断。
+  if (def.id === 'heneishize' || def.id === 'dangyangqiao') {
+    const delta = def.id === 'heneishize' ? 100 : 150;
+    def.triggerRate = (250 + Math.floor(delta * (level - 1) / 9)) / 1000;
+  }
+}
 export const VARIANT_SEP = '@';
 
 /**
@@ -83,9 +116,9 @@ export function isVariant(id: string): boolean {
   return id.includes(VARIANT_SEP);
 }
 
-export function clampLevel(level?: number): number {
+export function clampLevel(level?: number, id = ''): number {
   if (typeof level !== 'number' || !Number.isFinite(level)) return LEVEL_MAX;
-  return Math.min(LEVEL_MAX, Math.max(LEVEL_MIN, Math.round(level)));
+  return Math.min(maxSkillLevel(id), Math.max(LEVEL_MIN, Math.round(level)));
 }
 
 /** 线性插值；两端相同 ⇒ 恒等于该值。 */
@@ -257,18 +290,19 @@ function createVariant(
   registered: string[],
   visiting: Set<string>,
 ): string | null {
-  if (level >= LEVEL_MAX) return null; // 满级不动 → 与直接调引擎逐位一致
+  if (level === LEVEL_MAX) return null; // 满级不动 → 与直接调引擎逐位一致
   const variant = `${id}${VARIANT_SEP}${level}`;
   if (registry[variant]) return variant;
   const base = registry[id];
   if (!base) return null;
   if (visiting.has(variant)) return null; // 链成环时兜底（现有数据没有）
   const paths = Object.entries(anchorsFor(registry, id)).filter(([, curve]) => curve.v1 !== curve.v10);
-  if (paths.length === 0 && !hasChainRefs(base)) return null;
+  if (level < LEVEL_MAX && paths.length === 0 && !hasChainRefs(base)) return null;
 
   const patched = cloneDeep(base);
-  let touched = false;
-  for (const [path, curve] of paths) {
+  let touched = level > LEVEL_MAX;
+  if (touched) awaken(patched, level);
+  else for (const [path, curve] of paths) {
     if (patchPath(patched, path, valueAt(curve, level))) touched = true;
   }
   visiting.add(variant);
@@ -307,11 +341,11 @@ export function applySkillLevels(
   levelOf?: (general: any, skillId: string) => number,
 ): string[] {
   const KEYS = ['activeSkillIds', 'passiveSkillIds', 'commandSkillIds', 'pursuitSkillIds'] as const;
-  const levelFor = levelOf ?? ((g: any, id: string) => clampLevel(g.skillLevels?.[id]));
+  const levelFor = levelOf ?? ((g: any, id: string) => g.skillLevels?.[id]);
   const registered: string[] = [];
   const visiting = new Set<string>();
   const variantOf = (id: string, level: number): string | null =>
-    createVariant(id, level, registry, registered, visiting);
+    createVariant(id, clampLevel(level, id), registry, registered, visiting);
 
   for (const general of generals) {
     for (const key of KEYS) {

@@ -27,7 +27,7 @@ import time
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from . import paths, profiles, protocol, stack
+from . import paths, profiles, protocol, slot_history, stack
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS reports (
@@ -122,7 +122,7 @@ class Store:
         self.db = sqlite3.connect(str(self.path), timeout=30)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
-        self.db.executescript(SCHEMA)
+        self.db.executescript(SCHEMA + slot_history.SCHEMA)
         self.db.executescript(CURSORS_SCHEMA)
         self._migrate_cursors()
         self.db.commit()
@@ -202,6 +202,7 @@ class Store:
                     self._put_report(parsed, profiles.archive(parsed, tables))
                     added_reports.append(battle_id)
                     added_obs += sides
+        slot_changes = self.sync_slots(folder, force=bool(added_reports))
         self.db.commit()
 
         new_players = new_teams = 0
@@ -211,13 +212,31 @@ class Store:
             after = self.counts()
             new_players, new_teams = after["players"] - before["players"], \
                 after["teams"] - before["teams"]
-        return {"reports": added_reports, "observations": added_obs, "skipped": skipped,
+        return {"slot_changes": slot_changes, "reports": added_reports, "observations": added_obs, "skipped": skipped,
                 "frames": frames, "seen": seen, "partial": partial, "npc": excluded,
                 "players": new_players, "teams": new_teams, "problems": problems}
 
-    def _tail(self, path: Path):
+    def sync_slots(self, folder, *, force=False):
+        """独立游标兼容已经入库的旧战报。可单独回填，不推进战报游标。"""
+        before = self.db.total_changes
+        for path in sorted((Path(folder) / "messages").glob("*.jsonl")):
+            if path.stem.upper() not in {"0X13A2", "0X13A4", "0X003C", "0X000A", "0X005C"}:
+                continue
+            for record in self._tail(path, prefix="slots:"):
+                if isinstance(record, dict):
+                    slot_history.collect(self.db, int(path.stem, 16), record)
+        if force or self.db.total_changes != before:
+            return slot_history.rebuild(self.db)
+        return 0
+
+    def slot_lineup(self, user, army, player):
+        return self.db.execute(
+            "SELECT * FROM slot_lineups WHERE uid=? AND army=? AND player=?",
+            (user, army, player)).fetchone()
+
+    def _tail(self, path: Path, prefix=""):
         """从一个抓包文件里读游标之后**完整**的行（写了一半的行留到下次）。"""
-        key = _cursor_key(path)
+        key = prefix + _cursor_key(path)
         offset = self._cursor(key)
         with path.open("rb") as handle:
             handle.seek(offset)

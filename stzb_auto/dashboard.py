@@ -438,7 +438,7 @@ class Dashboard:
 
     def ingest(self):
         result = self.db.ingest(self.replay or paths.PROBE_DIR, self.tables)
-        if result["reports"]:
+        if result["reports"] or result.get("slot_changes"):
             self.report_unions = None
             self.matchups = None
             self.library.refresh()
