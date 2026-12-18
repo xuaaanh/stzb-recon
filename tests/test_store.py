@@ -26,6 +26,17 @@ class IngestTest(unittest.TestCase):
         self.db.close()
         self._tmp.cleanup()
 
+    def test_xp_upgrade_rebuilds_existing_index_only_once(self):
+        tables = support.tables()
+        self.db.ingest(support.PROBE, tables)
+        old = self.db.counts()
+        self.db.db.execute("DELETE FROM teams")
+        self.db.refresh_xp_index(tables)
+        self.assertEqual(self.db.counts(), old)
+        before = self.db.db.total_changes
+        self.db.refresh_xp_index(tables)
+        self.assertEqual(self.db.db.total_changes, before)
+
     def test_counts_and_schema(self) -> None:
         result = self.db.ingest(support.PROBE, support.tables())
         self.assertEqual(sorted(result["reports"]), [6274068, 6274069, 6274070, 6274071])

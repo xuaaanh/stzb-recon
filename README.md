@@ -4,6 +4,12 @@
 
 [下载 Windows x64 客户端](https://github.com/xuaaanh/stzb-recon/releases/latest) · [版本记录](https://github.com/xuaaanh/stzb-recon/releases)
 
+## 率土助手 v1.3.2
+
+修复游戏战报省略 XP 前缀时，程昱等武将所在的整队可能无法识别和测算的问题。按武将编号、姓名及自带战法核对 XP 版本，避免与同名普通卡混用。
+
+首次启动会根据本地已有战报重新整理阵容索引，无需重新抓取。此次未调整地图监听。
+
 ## 率土助手 v1.3.1
 
 修复重启助手后，游戏只发送地图增量时，地块可能误显示「未观测到本格部队」的问题。

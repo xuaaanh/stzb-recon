@@ -330,6 +330,13 @@ class Store:
         teams = self.db.execute("SELECT count(*) AS n FROM teams").fetchone()["n"]
         return {"players": players, "teams": teams}
 
+    def refresh_xp_index(self, tables):
+        """升级后即使没有新战报，也让历史 XP 队伍进入玩家队伍索引。"""
+        self._tables = tables
+        if not self.setting("xp_index_v1") and tables.resolve_hero(100787)["engine"] == "h787":
+            self.rebuild_teams()
+            self.set_setting("xp_index_v1", "1")
+
     def rebuild_teams(self) -> dict:
         """从 `reports` + `lineup_obs` 重建 `players` / `teams`；返回重建后的条数。
 

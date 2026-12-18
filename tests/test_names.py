@@ -27,8 +27,23 @@ class HeroBridgeTest(unittest.TestCase):
         self.assertEqual(self.tables.resolve_hero(100472)["engine"], "h472")  # 司马懿·破凰
         self.assertEqual(self.tables.resolve_hero(100023)["engine"], "h23")   # 曹操·魏武之世
 
+    def test_xp_id_name_and_main_skill_must_match(self):
+        xp = dict(id="h787", name="XP程昱", mainSkillName="审时定计")
+        tables = profiles.Tables(heroes=[xp], skills=[])
+        self.assertEqual(tables.resolve_hero(100787)["engine"], "h787")
+        for changed in (dict(id="h788"), dict(mainSkillName="其他"), dict(name="XP周瑜")):
+            bad = profiles.Tables(heroes=[{**xp, **changed}], skills=[])
+            self.assertIsNone(bad.resolve_hero(100787)["engine"])
+
+    def test_xp_jiangwei_is_distinct_from_normal(self):
+        tables = profiles.Tables(heroes=[
+            dict(id="h74", name="姜维", mainSkillName="列营守险"),
+            dict(id="xp_jiangwei", name="XP姜维", mainSkillName="九伐中原")], skills=[])
+        self.assertEqual(tables.resolve_hero(100074)["engine"], "h74")
+        self.assertEqual(tables.resolve_hero(100806)["engine"], "xp_jiangwei")
+
     def test_missing_hero_reports_why(self) -> None:
-        result = self.tables.resolve_hero(100787)  # 程昱：引擎没有
+        result = profiles.Tables(heroes=[], skills=[]).resolve_hero(100787)
         self.assertIsNone(result["engine"])
         self.assertIn("程昱", result["why"])
 

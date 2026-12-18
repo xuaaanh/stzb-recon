@@ -48,7 +48,7 @@ class CommandTest(unittest.TestCase):
 
         code, out = run("gaps", "--db", self.db, "--treasures", "--redness")
         self.assertEqual(code, 0, out)
-        self.assertIn("程昱(100787)", out)
+        self.assertNotIn("程昱(100787)", out)
         self.assertIn("神速奔袭(200049)", out)
         self.assertNotIn("1098", out)
         self.assertIn("红度来源", out)

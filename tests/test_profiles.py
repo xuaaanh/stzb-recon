@@ -50,13 +50,14 @@ class ResolveTest(unittest.TestCase):
         self.assertEqual(res["troop"], "轻骑兵")
         self.assertEqual(res["gaps"], [])
 
-    def test_missing_hero_skill_treasure_all_reported(self) -> None:
+    def test_xp_resolved_but_missing_skill_and_treasure_reported(self) -> None:
         parsed = protocol.parse(support.report(6274069))
         hero = parsed["sides"]["attack"][0]  # 程昱 · 审时定计/神速奔袭 · 1098
         hero["gear"]["id"] = 99999  # 实际 1098 现已支持，用未知 id 验证拒绝
         res = profiles.resolve_hero_row(hero, self.tables)
         kinds = [gap["kind"] for gap in res["gaps"]]
-        self.assertEqual(kinds, ["hero", "skill", "treasure"])
+        self.assertEqual(res["hero"], "h787")
+        self.assertEqual(kinds, ["skill", "treasure"])
         self.assertEqual([gap["name"] for gap in res["gaps"] if gap["kind"] == "skill"],
                          ["神速奔袭"])
 
@@ -77,9 +78,9 @@ class GapAggregationTest(unittest.TestCase):
         cls._tmp.cleanup()
 
     def test_missing_heroes(self) -> None:
-        self.assertEqual(set(self.gaps["heroes"]), {100149, 100787, 100823})
-        self.assertEqual(self.gaps["heroes"][100787]["name"], "程昱")
-        self.assertTrue(self.gaps["heroes"][100787]["sample"])
+        self.assertEqual(set(self.gaps["heroes"]), {100149, 100823})
+        self.assertTrue(self.gaps["heroes"][100149]["sample"])
+        self.assertEqual(self.tables.resolve_hero(100787)["engine"], "h787")
 
     def test_missing_skills(self) -> None:
         self.assertEqual(set(self.gaps["skills"]), {200049, 200614})
@@ -99,7 +100,7 @@ class GapAggregationTest(unittest.TestCase):
     def test_collect_gaps_is_idempotent(self) -> None:
         again = profiles.collect_gaps(self.db, self.tables)
         self.assertEqual(set(again["skills"]), set(self.gaps["skills"]))
-        self.assertEqual(again["heroes"][100787]["count"], self.gaps["heroes"][100787]["count"])
+        self.assertEqual(again["heroes"][100149]["count"], self.gaps["heroes"][100149]["count"])
 
 
 class RednessStatsTest(unittest.TestCase):

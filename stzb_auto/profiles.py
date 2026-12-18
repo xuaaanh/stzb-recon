@@ -112,6 +112,15 @@ class Tables:
         if not known:
             return {"engine": None, "why": "游戏武将表里没有这个 id", "candidates": []}
         name = known[0]
+        # 游戏表省略 XP 前缀。仅接受对应卡号、姓名及自带战法全部一致的版本。
+        # 姜维沿用引擎早期的非数字 ID，不能把所有同名卡都归到 XP。
+        card_id = int(hero_id)
+        xp_id = "xp_jiangwei" if card_id == 100806 else f"h{card_id - 100000}"
+        xp = self._hero_by_id.get(xp_id)
+        if xp and xp.get("name") == "XP" + name:
+            if len(known) > 6 and xp.get("mainSkillName") and xp["mainSkillName"] == gamedata.skill_name(known[6]):
+                return {"engine": xp_id, "why": "XP 卡号 + 姓名 + 主战法", "candidates": _brief([xp])}
+            return {"engine": None, "why": f"XP{name} 主战法不符", "candidates": _brief([xp])}
         pool = self._hero_by_name.get(name) or []
         if not pool:
             return {"engine": None, "why": f"引擎没有「{name}」", "candidates": []}

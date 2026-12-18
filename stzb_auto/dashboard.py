@@ -143,6 +143,7 @@ class Dashboard:
     def __init__(self, db, tables=None, replay=None):
         self.db = db
         self.tables = tables or profiles.Tables.load()
+        db.refresh_xp_index(self.tables)
         self.library = resolver.Library(db)
         self.events = queue.SimpleQueue()
         self.track = watcher.Watcher(live_map=not replay)
